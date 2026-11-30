@@ -3,7 +3,26 @@ from pathlib import Path
 
 from curriculo.leitor import ler_markdown, salvar_base, carregar_base
 from curriculo.analisador import analisar_regras
-from curriculo.versoes import nova_versao, listar, desfazer
+from curriculo.sugestoes import sugestoes
+from curriculo.adaptador import adaptar
+
+
+def test_sugestoes_retorna_lista():
+    base = {"cabecalho": "Lucas", "resumo": "Estágio em Dados.", "projetos": [], "competencias": ["Python"],
+            "formacao": [], "experiencia": [], "destaques": [], "idiomas": []}
+    s = sugestoes(base)
+    assert isinstance(s, list)
+    assert len(s) > 0
+    assert all("prioridade" in x and "sugestao" in x for x in s)
+
+
+def test_adaptador_compatibilidade():
+    base = {"cabecalho": "Lucas", "resumo": "Estágio.", "projetos": [], "competencias": ["Python", "SQL"],
+            "formacao": [], "experiencia": [], "destaques": [], "idiomas": []}
+    r = adaptar(base, "vaga de python e docker")
+    assert "python" in r["keywords"]
+    assert "docker" in r["keywords"]
+    assert r["compatibilidade_depois"] >= r["compatibilidade_antes"]
 
 
 def test_leitor_markdown():

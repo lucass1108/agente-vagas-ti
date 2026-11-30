@@ -5,6 +5,9 @@ from curriculo.leitor import ler_curriculo, salvar_base, carregar_base
 from curriculo.analisador import analisar
 from curriculo.versoes import nova_versao, listar, desfazer
 from curriculo.exportador import exportar_docx, exportar_pdf
+from curriculo.editor import editar, mostrar_diff, confirmar
+from curriculo.sugestoes import sugestoes
+from curriculo.adaptador import adaptar
 
 
 def main():
@@ -12,6 +15,10 @@ def main():
     ap.add_argument("--analisar", action="store_true")
     ap.add_argument("--versoes", action="store_true")
     ap.add_argument("--desfazer", action="store_true")
+    ap.add_argument("--editar", type=str, default="")
+    ap.add_argument("--chat", action="store_true")
+    ap.add_argument("--sugestoes", action="store_true")
+    ap.add_argument("--adaptar", type=str, default="")
     ap.add_argument("--exportar", action="store_true")
     ap.add_argument("--arquivo", type=str, default="")
     args = ap.parse_args()
@@ -51,6 +58,48 @@ def main():
         d = exportar_docx(base)
         t = exportar_pdf(base)
         print(f"Exportado: {d} e {t}")
+
+    if args.editar:
+        base = carregar_base()
+        if not base:
+            print("Carregue um currículo primeiro com --arquivo")
+            return
+        prop = editar(base, args.editar)
+        mostrar_diff(prop)
+        confirmar(prop)
+
+    if args.chat:
+        base = carregar_base()
+        if not base:
+            print("Carregue um currículo primeiro com --arquivo")
+            return
+        print("Modo chat. Digite 'sair' para encerrar.")
+        while True:
+            instr = input("Pedido: ").strip()
+            if instr.lower() in ("sair", "exit", "quit"):
+                break
+            prop = editar(base, instr)
+            mostrar_diff(prop)
+            if confirmar(prop):
+                base = prop["depois"]
+
+    if args.sugestoes:
+        base = carregar_base()
+        if not base:
+            print("Carregue um currículo primeiro.")
+            return
+        for s in sugestoes(base):
+            print(f"[{s['prioridade'].upper()}] {s['sugestao']}")
+
+    if args.adaptar:
+        base = carregar_base()
+        if not base:
+            print("Carregue um currículo primeiro.")
+            return
+        r = adaptar(base, args.adaptar)
+        print(f"Compatibilidade antes: {r['compatibilidade_antes']} | depois: {r['compatibilidade_depois']}")
+        print(f"Keywords: {', '.join(r['keywords'])}")
+        nova_versao(r["curriculo"], f"adaptado para vaga")
 
 if __name__ == "__main__":
     main()
