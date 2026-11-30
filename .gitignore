@@ -16,7 +16,9 @@
 !agente_dashboard.py
 !agente_linkedin.py
 !agente_linkedin_full.py
-!agente_status.py
+!agente_curriculo_ia.py
+!curriculo/
+!curriculo/**
 !score.py
 !validacao.py
 !db.py
@@ -57,6 +59,7 @@ vagas.db
 *.log
 status_agente.md
 backup/
+dados/curriculo/
 
 # Obsidian / notas pessoais do vault
 .obsidian/
