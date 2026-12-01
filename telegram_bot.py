@@ -23,7 +23,14 @@ Configuração:
   4. Rode: python telegram_bot.py
 """
 
-import os
+import logging
+from logging.handlers import RotatingFileHandler
+try:
+    _h = RotatingFileHandler("agente.log", maxBytes=1_000_000, backupCount=3, encoding="utf-8")
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(name)s: %(message)s", handlers=[_h])
+except Exception:
+    pass
+logger = logging.getLogger("telegram_bot")
 import sys
 import json
 import time
@@ -106,7 +113,8 @@ def handle_command(chat_id, text):
             "    Status: candidatado, em_analise, entrevista, rejeitado, aprovado\n\n"
             "🎯 *Preparação:*\n"
             "  /entrevista <vaga> — Prep de entrevista\n"
-            "  /curriculo <vaga> — Currículo personalizado\n\n"
+            "  /curriculo <vaga> - Currículo personalizado\n"
+            "  /curriculo_ia - Nota e sugestoes do curriculo IA\n\n"
             "⏰ *Outros:*\n"
             "  /followup — Lembretes de follow-up\n"
             "  /salario <vaga>:<valor> — Registrar salário\n"
@@ -206,6 +214,23 @@ def handle_command(chat_id, text):
         if len(content) > 4000:
             content = content[:4000] + "\n\n... (truncado)"
         send_message(chat_id, content)
+
+    elif cmd == "/curriculo_ia":
+        try:
+            from curriculo.leitor import carregar_base
+            from curriculo.analisador import analisar
+            from curriculo.sugestoes import sugestoes
+            base = carregar_base()
+            if not base:
+                send_message(chat_id, "Nenhum curriculo carregado. Use o app Streamlit para enviar.")
+                return
+            res = analisar(base)
+            msg = f"Nota: {res['nota']}/100\n\nSugestoes:\n"
+            for s in sugestoes(base)[:3]:
+                msg += f"- [{s['prioridade']}] {s['sugestao']}\n"
+            send_message(chat_id, msg)
+        except Exception as e:
+            send_message(chat_id, f"Erro: {e}")
 
     elif cmd == "/followup":
         reminders = get_followup_reminders()

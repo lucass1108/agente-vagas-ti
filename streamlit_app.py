@@ -655,6 +655,7 @@ with st.sidebar:
             "Candidaturas",
             "Prep Entrevista",
             "Currículo Personalizado",
+            "Currículo IA",
             "Analytics",
             "Agente IA",
             "Acesso Admin",
@@ -998,7 +999,49 @@ elif page == "Curriculo Personalizado":
         except Exception as e:
             st.error(f"Erro: {e}")
 
-elif page == "Analytics":
+elif page == "Currículo IA":
+    if not st.session_state.admin_mode:
+        st.error("Acesso restrito. Va para 'Acesso Admin' e insira sua chave.")
+    else:
+        st.title("Curriculo IA")
+        st.warning("Com IA, o texto do curriculo e enviado ao Google (Gemini).")
+        uploaded = st.file_uploader("Upload do curriculo (.md, .txt, .pdf, .docx)", type=["md", "txt", "pdf", "docx"])
+        if uploaded:
+            import tempfile, os
+            tmp = tempfile.NamedTemporaryFile(delete=False, suffix=os.path.splitext(uploaded.name)[1])
+            tmp.write(uploaded.read()); tmp.close()
+            try:
+                from curriculo.leitor import ler_curriculo, salvar_base
+                from curriculo.analisador import analisar
+                dados = ler_curriculo(tmp.name)
+                salvar_base(dados)
+                res = analisar(dados)
+                st.metric("Nota", f"{res['nota']}/100")
+                for c in res["criterios"]:
+                    st.markdown(f"- **{c['nome']}**: {c['nota']} pts — {c['motivo']}")
+                from curriculo.sugestoes import sugestoes
+                st.subheader("Sugestoes")
+                for s in sugestoes(dados):
+                    st.markdown(f"- [{s['prioridade']}] {s['sugestao']}")
+                instr = st.text_input("Pedido de edicao:")
+                if st.button("Gerar proposta") and instr:
+                    from curriculo.editor import editar, mostrar_diff
+                    prop = editar(dados, instr)
+                    st.code(prop["diff"])
+                    st.session_state["proposta_curriculo"] = prop
+                if "proposta_curriculo" in st.session_state and st.button("Aprovar e salvar"):
+                    from curriculo.editor import confirmar
+                    if confirmar(st.session_state["proposta_curriculo"]):
+                        st.success("Salvo!")
+                from curriculo.exportador import exportar_docx, exportar_pdf
+                if st.button("Baixar DOCX"):
+                    p = exportar_docx(dados)
+                    st.download_button("Download DOCX", p.read_bytes(), file_name=p.name)
+                if st.button("Baixar PDF"):
+                    p = exportar_pdf(dados)
+                    st.download_button("Download PDF", p.read_bytes(), file_name=p.name)
+            except Exception as e:
+                st.error(f"Erro: {e}")
     if not st.session_state.admin_mode:
         st.error("Acesso restrito. Va para 'Acesso Admin' e insira sua chave.")
     else:
