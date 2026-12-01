@@ -19,6 +19,7 @@ def main():
     ap.add_argument("--chat", action="store_true")
     ap.add_argument("--sugestoes", action="store_true")
     ap.add_argument("--adaptar", type=str, default="")
+    ap.add_argument("--perguntas", action="store_true")
     ap.add_argument("--exportar", action="store_true")
     ap.add_argument("--arquivo", type=str, default="")
     args = ap.parse_args()
@@ -100,6 +101,24 @@ def main():
         print(f"Compatibilidade antes: {r['compatibilidade_antes']} | depois: {r['compatibilidade_depois']}")
         print(f"Keywords: {', '.join(r['keywords'])}")
         nova_versao(r["curriculo"], f"adaptado para vaga")
+
+    if args.perguntas:
+        import json
+        from pathlib import Path
+        respostas = {}
+        perguntas = [
+            ("financetracker", "O que o FinanceTracker faz hoje (funcionalidades reais)?"),
+            ("brutalfit", "O que o BrutalFit Expo faz (funcionalidades reais)?"),
+            ("sercom", "Atividades e volume reais no Sercom (chamados/dia, SLA)?"),
+            ("certs", "Certificações concluídas e nível de inglês?"),
+        ]
+        for chave, p in perguntas:
+            r = input(p + " ").strip()
+            respostas[chave] = r if r else "não sei"
+        out = Path("dados/curriculo/respostas.json")
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(json.dumps(respostas, ensure_ascii=False, indent=2), encoding="utf-8")
+        print(f"Salvo em {out}")
 
 if __name__ == "__main__":
     main()

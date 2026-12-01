@@ -208,3 +208,10 @@ MIT License — veja [LICENSE](LICENSE) para detalhes.
 
 Comandos: --analisar, --editar, --sugestoes, --adaptar, --exportar, --versoes, --desfazer, --chat, --perguntas, --arquivo <path>
 Modulo curriculo/: leitor, analisador, editor, sugestoes, adaptador, versoes, exportador.
+
+
+## Mini-agente de Curriculo (agente_curriculo_ia.py)
+
+Comandos: --analisar, --editar, --sugestoes, --adaptar, --exportar, --versoes, --desfazer, --chat, --perguntas, --arquivo <path>
+Modulo curriculo/: leitor, analisador, editor, sugestoes, adaptador, versoes, exportador.
+Nota do curriculo real: 100/100 (apos calibracao). Exportacao PDF (1 pagina, texto selecionavel) em PT e EN.
