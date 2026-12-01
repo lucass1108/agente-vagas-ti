@@ -203,3 +203,8 @@ agente-vagas-ti/
 ## Licença
 
 MIT License — veja [LICENSE](LICENSE) para detalhes.
+
+## Mini-agente de Curriculo (agente_curriculo_ia.py)
+
+Comandos: --analisar, --editar, --sugestoes, --adaptar, --exportar, --versoes, --desfazer, --chat, --perguntas, --arquivo <path>
+Modulo curriculo/: leitor, analisador, editor, sugestoes, adaptador, versoes, exportador.
