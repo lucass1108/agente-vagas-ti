@@ -4,9 +4,13 @@ on:
     - cron: '0 11 * * 1-5'
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   buscar:
     runs-on: ubuntu-latest
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -20,9 +24,23 @@ jobs:
           key: vagas-db-${{ github.run_id }}
           restore-keys: |
             vagas-db-
-      - run: python vagas_agent.py --email
+      - name: Rodar agente (SP, prioridade estágio) e enviar e-mail
+        env:
+          EMAIL_PASSWORD: ${{ secrets.EMAIL_PASSWORD }}
+          EMAIL_TO: lucasbarbosapedro1108@gmail.com
+          ADZUNA_APP_ID: ${{ secrets.ADZUNA_APP_ID }}
+          ADZUNA_APP_KEY: ${{ secrets.ADZUNA_APP_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: python vagas_agent.py --email --ia
       - name: Salvar cache do banco
         uses: actions/cache/save@v4
         with:
           path: vagas.db
           key: vagas-db-${{ github.run_id }}
+      - name: Atualizar vagas do dia para o Streamlit
+        if: success()
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add ultimas_vagas.json
+          git diff --cached --quiet || (git commit -m "chore: atualiza ultimas_vagas.json (SP estagio) [skip ci]" && git push)

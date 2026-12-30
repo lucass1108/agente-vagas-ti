@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Agente Vagas TI v6.2 - busca (Gupy/Adzuna/Bing), score, historico e email HTML."""
+"""Agente Vagas TI v6.3 - vagas de TI no Estado de SP (prioridade estágio/JA), IA Gemini e email HTML."""
 import logging
 from logging.handlers import RotatingFileHandler
 
@@ -52,35 +52,41 @@ _debug_gupy_feito = False
 
 # ---------- PERFIL (embutido: funciona no GitHub Actions) ----------
 PERFIL = {
+    # Estado de São Paulo (capital + RMSP + interior). Filtrado por UF/estado/cidades SP.
+    "estado": "São Paulo",
     "cidades": ["são paulo", "sao paulo", "taboão da serra", "taboao da serra",
                 "osasco", "embu das artes", "embu", "barueri", "cotia",
-                "carapicuíba", "itapecerica da serra", "sp"],
+                "carapicuíba", "itapecerica da serra", "guarulhos", "campinas",
+                "santos", "sorocaba", "são josé dos campos", "sao jose dos campos",
+                "ribeirão preto", "ribeirao preto", "jundiaí", "jundiai", "sp"],
     "stack": {
-        "python": 8, "sql": 6, "flask": 4, "mysql": 4, "git": 3, "node": 3,
-        "javascript": 3, "html": 2, "css": 1, "dados": 4, "data": 4,
-        "suporte": 3, "backend": 4, "back-end": 4, "desenvolvimento": 3,
-        "desenvolvedor": 3, "sistemas": 2, "api": 2, "automação": 3,
+        "python": 8, "sql": 6, "flask": 4, "mysql": 4, "git": 3,
+        "javascript": 2, "html": 3, "css": 2, "dados": 4, "excel": 3,
+        "linux": 3, "windows": 3, "suporte": 4, "backend": 4, "back-end": 4,
+        "desenvolvedor": 3, "sistemas": 3, "api": 2, "banco de dados": 4,
     },
-    # radicais: "estági" casa estágio/estágios; "estagi" casa estagio/estagiaria/estagiária
     "nivel": ["estági", "estagi", "jovem aprendiz", "aprendiz", "trainee", "júnior", "junior"],
-    "ti": ["ti", "tecnologia", "software", "desenvolv", "sistemas", "dados",
-           "programa", "suporte", "analista de", "dev", "qa", "infra", "informática",
-           "informatica", "help desk", "redes", "cloud", "backend", "frontend"],
+    "ti": ["ti", "t.i", "tecnologia", "software", "sistemas", "dados",
+           "programação", "programacao", "programador", "desenvolvedor", "suporte",
+           "qa", "informática", "informatica", "help desk", "backend", "back-end",
+           "frontend", "back end", "python", "sql", "banco de dados", "noc"],
     "evitar": ["sênior", "senior", "pleno", "especialista", "líder", "lider",
                "coordenador", "gerente", "arquiteto", "staff", "tech lead"],
 }
 TERMOS_BUSCA = [
-    "estágio desenvolvimento", "estágio python", "estágio ti", "estágio dados",
-    "estágio suporte ti", "jovem aprendiz ti", "jovem aprendiz tecnologia",
-    "estágio backend", "estágio sistemas",
+    "estágio python", "estágio desenvolvimento", "estágio sistemas",
+    "estágio dados", "estágio suporte", "estágio ti",
+    "jovem aprendiz ti", "estágio backend",
 ]
 HEADERS = {"User-Agent": "Mozilla/5.0 (AgenteVagasTI/6.2)"}
-TOP_MIN, MEDIA_MIN, SCORE_MIN = 60, 40, 30
-APENAS_REGIAO = True          # descarta vagas fora da região (exceto remotas)
+TOP_MIN, MEDIA_MIN, SCORE_MIN = 60, 40, 35
+APENAS_REGIAO = True          # descarta vagas fora do Estado de São Paulo
+APENAS_SP = True
+PERMITIR_REMOTO_FORA_SP = False  # usuário pediu vagas no Estado de São Paulo
 GUPY_URL = "https://portal.gupy.io/api/job-search/jobs"
 GUPY_LIMIT = 50
-GUPY_PAGINAS = 5
-GUPY_ESTADOS = ("São Paulo", "")  # tenta filtrar por estado; se vier vazio, tenta sem filtro
+GUPY_PAGINAS = 2
+GUPY_ESTADOS = ("São Paulo",)  # filtra por Estado de São Paulo na API
 # Bing: só aceita links que são vaga individual (não homepage de portal)
 VAGA_URL_RE = re.compile(
     r"gupy\.io/(?:jobs?|job)/|vagas\.com\.br/vagas/v\d+|indeed\.com\.br/(?:viewjob|rc/clk)"
@@ -116,6 +122,197 @@ def acha(termos, texto):
     return [t for t in termos if re.search(_pat(t), texto)]
 
 
+def norm(s):
+    """Minúsculas sem acento para comparação robusta."""
+    import unicodedata
+    s = unicodedata.normalize("NFKD", s or "")
+    return "".join(c for c in s if not unicodedata.combining(c)).lower().strip()
+
+
+# Municípios/SP comuns para casos em que a fonte informa só a cidade (ex.: "Santos")
+CIDADES_SP = {
+    "sao paulo", "guarulhos", "campinas", "sao bernardo do campo", "santo andre",
+    "osasco", "sao jose dos campos", "ribeirao preto", "sorocaba", "santos", "maua",
+    "sao caetano do sul", "diadema", "jundiai", "piracicaba", "mogi das cruzes",
+    "carapicuiba", "bauru", "barueri", "suzano", "taboao da serra", "taubate",
+    "praia grande", "sao vicente", "franca",
+    "limeira", "mogi guacu", "itapetininga", "jacarei", "cotia", "itapevi", "sumare",
+    "varzea paulista", "santana de parnaiba", "embu das artes", "cajamar",
+    "itanhaem", "mongagua", "peruibe", "bertioga", "guaruja", "cubatao", "votorantim",
+    "salto", "indaiatuba", "itapira", "mogi mirim", "rio claro", "araras",
+    "leme", "pirassununga", "sao carlos", "sertaozinho", "barretos", "bebedouro",
+    "catanduva", "sao jose do rio preto", "presidente prudente",
+    "marilia", "botucatu", "ourinhos", "assis", "aracatuba", "birigui", "tupa",
+    "penapolis", "lins", "jaboticabal", "matao", "barra bonita", "iguape",
+    "itapeva", "sao roque", "holambra", "atibaia", "braganca paulista",
+    "vinhedo", "valinhos", "paulinia", "hortolandia", "americana",
+    "santa barbara d'oeste", "nova odessa", "amparo", "socorro", "porto feliz",
+    "tatui", "cerquilho", "sao manuel", "avare", "itai", "paranapanema",
+    "guaratingueta", "lorena", "pindamonhangaba", "cruzeiro", "ribeirao pires",
+    "santa isabel", "biritiba mirim", "ferraz de vasconcelos", "poa", "aruja",
+    "francisco morato", "franco da rocha", "mairipora", "nazare paulista",
+    "vargem grande paulista", "sarapui", "ibiuna", "piedade",
+}
+# UF brasileiros fora de SP
+UFS_NAO_SP = {
+    "AC", "AL", "AP", "AM", "BA", "CE", "DF", "ES", "GO", "MA", "MT", "MS", "MG",
+    "PA", "PB", "PR", "PE", "PI", "RJ", "RN", "RS", "RO", "RR", "SC", "SE", "TO",
+}
+ESTADOS_NAO_SP = [
+    "rio de janeiro", "minas gerais", "parana", "santa catarina", "rio grande do sul",
+    "bahia", "pernambuco", "ceara", "goias", "distrito federal", "espirito santo",
+    "mato grosso do sul", "mato grosso", "paraiba", "maranhao", "amazonas", "piaui",
+    "alagoas", "sergipe", "roraima", "rondonia", "acre", "amapa", "tocantins",
+]
+CAPITAIS_NAO_SP = [
+    "curitiba", "belo horizonte", "rio de janeiro", "porto alegre", "florianopolis",
+    "salvador", "recife", "fortaleza", "brasilia", "manaus", "goiania", "vitoria",
+    "cuiaba", "campo grande", "natal", "joao pessoa", "maceio", "teresina", "sao luis",
+    "belem", "macapa", "boa vista", "palmas", "aracaju",
+]
+
+
+def _tem_cidade_sp(cidade_norm):
+    partes = re.split(r"\s*[,\-–/|]\s*", cidade_norm)
+    primeiro = partes[0].strip() if partes else cidade_norm
+    if primeiro in CIDADES_SP:
+        return True
+    # ex.: "São Paulo - Capital" ou cidade SP seguida de complemento curto
+    for c in CIDADES_SP:
+        if len(c) >= 5 and re.search(rf"(?<!\w){re.escape(c)}(?!\w)", cidade_norm):
+            return True
+    return False
+
+
+def no_estado_sp(cidade, texto="", remoto=False):
+    """True se a vaga está no Estado de São Paulo (qualquer cidade/UF SP)."""
+    cidade = (cidade or "").strip()
+    texto = texto or ""
+    if cidade:
+        cn = norm(cidade)
+        # UF SP explícito em maiúsculas no original ("Campinas - SP", "Santos/SP")
+        if re.search(r"\bSP\b", cidade):
+            # mas garante que não é outro estado após vírgula final (ex.: "São Paulo, RJ")
+            m_uf_final = re.search(r"[,\-–/]\s*([A-Z]{2})\s*(?:,.*)?$", cidade)
+            if not (m_uf_final and m_uf_final.group(1) in UFS_NAO_SP):
+                return True
+        # estado por extenso (cidade, São Paulo / State of São Paulo)
+        if "sao paulo" in cn:
+            m_uf_final = re.search(r"[,\-–/]\s*([A-Z]{2})\s*(?:,.*)?$", cidade)
+            if m_uf_final and m_uf_final.group(1) in UFS_NAO_SP:
+                return False
+            # se cidade fora de SP com texto "próximo a São Paulo" não ocorre em campo cidade
+            return True
+        # outro UF explícito no fim/ após separador -> rejeita antes de checar nome
+        m_outro = re.search(r"[,\-–/]\s*([A-Z]{2})(?:\s*$|\s*,)", cidade)
+        if m_outro and m_outro.group(1) in UFS_NAO_SP:
+            return False
+        # estado não-SP por extenso
+        if any(re.search(rf"(?<!\w){re.escape(e)}(?!\w)", cn) for e in ESTADOS_NAO_SP):
+            return False
+        if re.search(r"[,\-–/]\s*para\b", cn):
+            return False
+        if _tem_cidade_sp(cn):
+            # ex.: "Santos" (sem UF) — Santos é SP; garantir que não há capital fora
+            if not any(c == cn or cn.endswith(", " + c) for c in CAPITAIS_NAO_SP):
+                return True
+        if any(re.search(rf"(?<!\w){re.escape(c)}(?!\w)", cn) for c in CAPITAIS_NAO_SP):
+            return False
+        return False
+
+    # sem cidade (ex.: Bing): usa o trecho com cautela
+    tn = norm(texto)
+    if re.search(r"\bsp\b", tn) and not re.search(r"(?:curitiba|rio de janeiro|belo horizonte|porto alegre|florianopolis)\s*[-/,]?\s*(?:pr|rj|mg|rs|sc)\b", tn):
+        return True
+    if ("sao paulo" in tn and "sao paulo" in tn[:400]
+            and not any(re.search(rf"(?<!\w){re.escape(c)}(?!\w)", tn[:200]) for c in CAPITAIS_NAO_SP)
+            and not re.search(r"(?:curitiba|rio de janeiro|belo horizonte|porto alegre)\b", tn[:250])):
+        return True
+    return bool(remoto and PERMITIR_REMOTO_FORA_SP)
+
+
+_TI_FORTE = [
+    r"\bti\b", r"t\.i\.?", r"tecnologia da informa", r"tecnologia\b", r"software",
+    r"sistemas\b", r"programa[çc]", r"programador", r"desenvolvedor", r"back[- ]?end",
+    r"front[- ]?end", r"full[- ]?stack", r"\bpython\b", r"\bsql\b", r"banco de dados",
+    r"\bdados\b", r"\bdata\b", r"suporte", r"help[- ]?desk", r"inform[aá]tica",
+    r"computa[çc]", r"redes? de computadores", r"\bnoc\b", r"\bqa\b", r"testes? de software",
+    r"qualidade de software", r"\bcloud\b", r"nuvem", r"devops", r"ciberseguran",
+    r"seguran[çc]a da informa", r"intelig[eê]ncia artificial", r"machine learning",
+    r"business intelligence", r"\bbi\b", r"power bi", r"analista de sistemas",
+    r"analista de ti", r"infraestrutura de ti",
+]
+_TI_VETO_ABSOLUTO = [
+    r"redes sociais", r"m[ií]dias? sociais", r"\bmarketing\b", r"branding", r"endomarketing",
+]
+_TI_VETO_AREA = [
+    r"mec[âa]nic", r"mecatr[ôo]nic", r"\bobras?\b", r"constru[çc]", r"aeronav", r"avia[çc]",
+    r"alimentos?", r"bebidas?", r"recep[çc]", r"hotel", r"curtimento", r"jur[ií]dic",
+    r"cont[áa]b", r"\brh\b", r"recursos humanos", r"seguran[çc]a do trabalho",
+    r"enferm", r"\bmedicina\b", r"limpeza", r"patrimonial", r"qu[ií]mic", r"farmac",
+    r"agronom", r"ambiental", r"estabilidade", r"desenvolvimento anal[íi]tic",
+    r"desenvolvimento de produto", r"sistema de monitora[çc]", r"rodovia",
+    r"administrativ", r"log[ií]stic", r"\bvendas\b", r"\bcomercial\b", r"produ[çc][ãa]o",
+    r"gente\b", r"processos e manufatura",
+]
+_TI_OVERRIDE = r"software|sistemas\b|\bti\b|\bpython\b|banco de dados|programa[çc]"
+
+
+def eh_ti(titulo, descricao="", tipo=""):
+    """Verifica se a vaga é realmente de TI (evita engenharia civil, marketing etc.)."""
+    tn = norm(titulo)
+    dn = norm(descricao)[:1500]
+    for p in _TI_VETO_ABSOLUTO:
+        if re.search(p, tn):
+            return False
+    if re.search(r"\bengenharia\b", tn) and not re.search(
+            r"software|sistemas\b|\bti\b|\bdados\b|computa", tn):
+        return False
+    for p in _TI_VETO_AREA:
+        if re.search(p, tn) and not re.search(_TI_OVERRIDE, tn):
+            return False
+    # infraestrutura/redes isolados precisam de contexto de TI
+    if re.search(r"\binfraestrutura\b", tn) and not re.search(
+            r"\bti\b|sistemas\b|inform[aá]tica|computadores|tecnologia|suporte|\bnoc\b|software|redes", tn):
+        return False
+    tem_forte_titulo = any(re.search(p, tn) for p in _TI_FORTE)
+    if tem_forte_titulo:
+        return True
+    # título genérico: aceita só se descrição tiver vários sinais fortes de TI
+    if re.search(r"administrativ|financeir|log[ií]stic|vendas|comercial|produ[çc][ãa]o", tn):
+        return False
+    sinais_desc = [r"\bpython\b", r"desenvolvimento de software", r"banco de dados", r"\bsql\b",
+                   r"suporte t[ée]cnico de ti", r"infraestrutura de ti", r"help[- ]?desk"]
+    return sum(1 for p in sinais_desc if re.search(p, dn)) >= 2
+
+
+def nivel_info(v):
+    """Retorna (label, prioridade) — 0=Estágio, 1=Jovem Aprendiz, 2=Trainee/Júnior, 3=Outro."""
+    tn = norm(v.get("titulo") or v.get("title") or "")
+    tipo = str(v.get("tipo") or "").lower()
+    if re.search(r"\bestagi", tn) or tipo == "vacancy_type_internship" or re.search(r"\bintern(ship)?\b", tn):
+        return "Estágio", 0
+    if re.search(r"\baprendiz\b|\baprendizes\b|jovem aprendiz", tn) or tipo == "vacancy_type_apprentice":
+        return "Jovem Aprendiz", 1
+    if re.search(r"\btrainee\b", tn):
+        return "Trainee", 2
+    if re.search(r"\bjunior\b|j[úu]nior|\bauxiliar\b|\bassistente\b", tn):
+        return "Júnior/Auxiliar", 2
+    return "Não informado", 3
+
+
+def modalidade_info(v):
+    tipo_w = str(v.get("workplaceType", "")).lower()
+    texto = norm(f"{v.get('titulo') or v.get('title') or ''} {(v.get('descricao') or v.get('description') or '')[:300]}")
+    if v.get("remoto") or "remote" in tipo_w or re.search(r"\bremoto\b|home office", texto):
+        return "Remoto"
+    if "hybrid" in tipo_w or "hibrido" in texto:
+        return "Híbrido"
+    if "on-site" in tipo_w or "onsite" in tipo_w or "presencial" in texto:
+        return "Presencial"
+    return "Não informado"
+
+
 def _g(d, *keys):
     for k in keys:
         v = d.get(k)
@@ -132,55 +329,82 @@ def fmt_prazo(p):
 
 
 # ---------- FONTES ----------
-def _gupy_get(termo, offset, estado):
+_GUPY_CACHE = {}
+
+
+def _gupy_get(termo, offset, estado, tipo_gupy=""):
+    chave = (termo, offset, estado, tipo_gupy)
+    if chave in _GUPY_CACHE:
+        return _GUPY_CACHE[chave]
     params = {"jobName": termo, "limit": GUPY_LIMIT, "offset": offset}
     if estado:
         params["state"] = estado
+    if tipo_gupy:
+        params["type"] = tipo_gupy
     r = _request_com_retry(GUPY_URL, params=params, timeout=15)
     if r is None:
         raise Exception("Gupy indisponível após retries")
-    return r.json().get("data") or []
+    dados = r.json().get("data") or []
+    _GUPY_CACHE[chave] = dados
+    return dados
+
+
+def _gupy_normaliza(dados):
+    out = []
+    for j in dados:
+        tipo = str(_g(j, "type", "jobType", "job_type")).lower()
+        if "talent_pool" in tipo:
+            continue
+        cidade = ", ".join(str(x) for x in [j.get("city"), j.get("state")] if x)
+        wp = str(_g(j, "workplaceType", "workplace_type")).lower()
+        out.append({
+            "titulo": str(_g(j, "name", "title")).strip(),
+            "empresa": str(_g(j, "careerPageName", "companyName", "company_name", "company")).strip(),
+            "cidade": cidade,
+            "url": str(_g(j, "jobUrl", "applyUrl", "apply_url", "url")),
+            "tipo": tipo,
+            "remoto": "remote" in wp,
+            "workplaceType": wp,
+            "descricao": limpa_html(str(j.get("description") or "")),
+            "data": str(_g(j, "publishedDate", "published_date")),
+            "prazo": str(j.get("applicationDeadline") or "")[:10],
+            "fonte": "Gupy",
+        })
+    return out
 
 
 def buscar_gupy(termo, paginas=GUPY_PAGINAS):
+    return _buscar_gupy_interno(termo, paginas=paginas, tipo_gupy="")
+
+
+def _buscar_gupy_interno(termo, paginas=1, tipo_gupy=""):
     vagas = []
-    for estado in GUPY_ESTADOS:
-        offset = 0
-        for p in range(paginas):
-            try:
-                dados = _gupy_get(termo, offset, p and estado or estado)
-            except Exception as e:
-                print(f"[aviso] Gupy '{termo}': {e}")
-                logger.error(f"Gupy falhou: {e}")
-                if "Gupy" not in FONTES_COM_FALHA:
-                    FONTES_COM_FALHA.append("Gupy")
-                break
-            if DEBUG and dados and p == 0 and not vagas:
-                print(f"[debug] Gupy campos: {sorted(dados[0].keys())}")
-                print(f"[debug] Gupy 1ª vaga: {json.dumps(dados[0], ensure_ascii=False)[:600]}")
-            if not dados:
-                break
-            offset += len(dados)  # avança pelo que a API realmente devolveu
-            for j in dados:
-                tipo = str(_g(j, "type", "jobType", "job_type")).lower()
-                if "talent_pool" in tipo:
-                    continue
-                cidade = ", ".join(str(x) for x in [j.get("city"), j.get("state")] if x)
-                vagas.append({
-                    "titulo": str(_g(j, "name", "title")).strip(),
-                    "empresa": str(_g(j, "careerPageName", "companyName", "company_name", "company")).strip(),
-                    "cidade": cidade,
-                    "url": str(_g(j, "jobUrl", "applyUrl", "apply_url", "url")),
-                    "tipo": tipo,
-                    "remoto": "remote" in str(_g(j, "workplaceType", "workplace_type")).lower(),
-                    "descricao": limpa_html(str(j.get("description") or "")),
-                    "data": str(_g(j, "publishedDate", "published_date")),
-                    "prazo": str(j.get("applicationDeadline") or "")[:10],
-                    "fonte": "Gupy",
-                })
-            time.sleep(0.3)
-        if vagas:
+    estado = GUPY_ESTADOS[0]
+    offset = 0
+    for p in range(paginas):
+        try:
+            dados = _gupy_get(termo, offset, estado, tipo_gupy)
+        except Exception as e:
+            print(f"[aviso] Gupy '{termo}': {e}")
+            logger.error(f"Gupy falhou: {e}")
+            if "Gupy" not in FONTES_COM_FALHA:
+                FONTES_COM_FALHA.append("Gupy")
             break
+        if not dados:
+            break
+        offset += len(dados)
+        vagas.extend(_gupy_normaliza(dados))
+        time.sleep(0.2)
+    return vagas
+
+
+def buscar_gupy_varredura_sp():
+    """Varre estágios e jovem aprendiz em TI no Estado de SP (type=internship/apprentice)."""
+    vagas = []
+    termos = ["ti", "sistemas", "software", "python", "dados", "suporte", "desenvolvedor"]
+    for tp in ("vacancy_type_internship", "vacancy_type_apprentice"):
+        for kw in termos:
+            vagas.extend(_buscar_gupy_interno(kw, paginas=1, tipo_gupy=tp))
     return vagas
 
 
@@ -196,7 +420,8 @@ def buscar_adzuna(termo):
     try:
         r = _request_com_retry("https://api.adzuna.com/v1/api/jobs/br/search/1",
             params={"app_id": ADZUNA_ID, "app_key": ADZUNA_KEY, "what": termo,
-                    "where": "São Paulo", "results_per_page": 30, "sort_by": "date"},
+                    "where": "São Paulo", "category": "it-jobs",
+                    "results_per_page": 30, "sort_by": "date"},
             timeout=15)
         if r is None:
             raise Exception("Adzuna indisponível após retries")
@@ -240,7 +465,7 @@ def buscar_bing(termo):
     vagas = []
     try:
         from bs4 import BeautifulSoup
-        q = termo + " site:gupy.io OR site:vagas.com.br OR site:indeed.com.br"
+        q = termo + ' "São Paulo" site:gupy.io'
         r = requests.get("https://www.bing.com/search?q=" + urllib.parse.quote_plus(q),
                          headers=HEADERS, timeout=25)
         r.raise_for_status()
@@ -292,7 +517,7 @@ def vaga_aprovada(v, hoje=None):
     if not valida(v):
         return False
     v = calcula_score(v)
-    if APENAS_REGIAO and "fora da região" in v["motivos"]:
+    if APENAS_SP and not v.get("sp_ok", False):
         return False
     if v.get("prazo") and v["prazo"] < hoje:
         return False
@@ -310,34 +535,46 @@ def dias_desde(data_iso):
 
 
 def calcula_score(v):
-    titulo = v["titulo"].lower()
-    texto = f"{titulo} {v['descricao'].lower()}"
-    cidade_nome = re.split(r"\s*[,\-]\s*", v["cidade"].lower())[0] if v["cidade"] else ""
+    titulo_n = norm(v.get("titulo", ""))
+    texto_n = f"{titulo_n} {norm(v.get('descricao', ''))}"
     score, motivos = 0, []
 
-    v["ti_ok"] = bool(acha(PERFIL["ti"], titulo))
-    if acha(PERFIL["nivel"], titulo) or any(t in v["tipo"] for t in ("intern", "apprentic", "trainee")):
-        score += 25; motivos.append("nível compatível")
-    if v["ti_ok"]:
-        score += 20; motivos.append("área TI")
+    v["ti_ok"] = eh_ti(v.get("titulo", ""), v.get("descricao", ""), v.get("tipo", ""))
+    label_nivel, prio = nivel_info(v)
+    v["nivel_label"] = label_nivel
+    if prio == 0:
+        score += 30; motivos.append("estágio (prioridade)")
+    elif prio == 1:
+        score += 28; motivos.append("jovem aprendiz (prioridade)")
+    elif prio == 2:
+        score += 18; motivos.append("nível compatível")
 
-    stack = [(k, p) for k, p in PERFIL["stack"].items() if re.search(_pat(k), texto)]
-    pts = min(30, sum(p for _, p in stack))
+    if v["ti_ok"]:
+        score += 22; motivos.append("área TI")
+
+    stack = [(k, p) for k, p in PERFIL["stack"].items() if re.search(_pat(norm(k)), texto_n)]
+    pts = min(25, sum(p for _, p in stack))
     if pts:
         score += pts; motivos.append("stack: " + ", ".join(k for k, _ in stack[:4]))
 
-    if v["remoto"] or acha(["remoto", "home office"], titulo):
-        score += 15; motivos.append("remoto")
-    elif cidade_nome and acha(PERFIL["cidades"], cidade_nome):
-        score += 15; motivos.append("local ok")
-    elif cidade_nome:
-        score -= 20; motivos.append("fora da região")
+    sp_ok = no_estado_sp(v.get("cidade", ""), v.get("descricao", "")[:300], v.get("remoto", False))
+    v["sp_ok"] = sp_ok
+    modal = modalidade_info(v)
+    v["modalidade"] = modal
+    if not sp_ok:
+        score -= 25; motivos.append("fora da região")
+    elif modal == "Remoto" or v.get("remoto"):
+        score += 12; motivos.append("remoto (SP)")
+    else:
+        local_txt = (v.get("cidade") or "São Paulo/SP").split(",")[0].strip()
+        score += 15; motivos.append(f"SP: {local_txt}" + (f" ({modal.lower()})" if modal == "Híbrido" else ""))
 
-    d = dias_desde(v["data"])
-    if d is not None and d <= 7:
+    d = dias_desde(v.get("data", ""))
+    if d is not None and 0 <= d <= 7:
         score += 10; motivos.append("recente")
 
-    if acha(PERFIL["evitar"], titulo):
+    evitar_norm = [norm(e) for e in PERFIL["evitar"]]
+    if acha(evitar_norm, titulo_n):
         score -= 50; motivos.append("nível acima")
 
     v["score"] = max(0, min(100, score))
@@ -358,26 +595,47 @@ def salva_hist(urls):
 
 
 # ---------- COLETA ----------
+def ordenar_vagas(vagas):
+    """Prioriza Estágio e Jovem Aprendiz, depois score."""
+    def chave(v):
+        _, prio = nivel_info(v)
+        return (prio, -v.get("score", 0))
+    return sorted(vagas, key=chave)
+
+
 def coletar():
     global FONTES_COM_FALHA
     FONTES_COM_FALHA = []
+    _GUPY_CACHE.clear()
     bruto, stats = [], {}
     for t in TERMOS_BUSCA:
         for v in buscar_todas(t):
             stats[v["fonte"]] = stats.get(v["fonte"], 0) + 1
             bruto.append(v)
+    # varredura extra por tipo (estágio / aprendiz) direto na Gupy em SP
+    try:
+        extra = buscar_gupy_varredura_sp()
+        for v in extra:
+            stats["Gupy"] = stats.get("Gupy", 0) + 1
+        bruto.extend(extra)
+    except Exception as e:
+        logger.error(f"Varredura Gupy falhou: {e}")
+        if "Gupy" not in FONTES_COM_FALHA:
+            FONTES_COM_FALHA.append("Gupy")
+
     hoje = datetime.now().strftime("%Y-%m-%d")
     vistos, chaves, unicas = set(), set(), []
-    descartes = {"invalida/duplicada": 0, "fora da região": 0, "encerrada": 0, "não TI/score baixo": 0}
+    descartes = {"invalida/duplicada": 0, "fora de SP": 0, "encerrada": 0, "não TI/score baixo": 0}
     for v in bruto:
-        chave = (v["titulo"].lower(), v["empresa"].lower())
-        if not valida(v) or v["url"] in vistos or (v["empresa"] and chave in chaves):
+        url_clean = (v.get("url") or "").split("?")[0].rstrip("/")
+        chave = (norm(v.get("titulo", "")), norm(v.get("empresa", "")))
+        if not valida(v) or url_clean in vistos or (v.get("empresa") and chave in chaves):
             descartes["invalida/duplicada"] += 1
             continue
-        vistos.add(v["url"]); chaves.add(chave)
+        vistos.add(url_clean); chaves.add(chave)
         v = calcula_score(v)
-        if APENAS_REGIAO and "fora da região" in v["motivos"]:
-            descartes["fora da região"] += 1
+        if APENAS_SP and not v["sp_ok"]:
+            descartes["fora de SP"] += 1
             continue
         if v.get("prazo") and v["prazo"] < hoje:
             descartes["encerrada"] += 1
@@ -386,7 +644,7 @@ def coletar():
             descartes["não TI/score baixo"] += 1
             continue
         unicas.append(v)
-    unicas.sort(key=lambda x: x["score"], reverse=True)
+    unicas = ordenar_vagas(unicas)
     try:
         import db as _db
         _db.init_db()
@@ -412,42 +670,82 @@ def cor(score):
     return "#16a34a" if score >= TOP_MIN else "#f59e0b" if score >= MEDIA_MIN else "#ef4444"
 
 
-def monta_html(vagas, stats=None, top_n=10):
+def monta_html(vagas, stats=None, top_n=12, analise_ia=None):
     agora = datetime.now().strftime("%d/%m/%Y %H:%M")
     total = len(vagas)
-    tops = sum(v["score"] >= TOP_MIN for v in vagas)
-    medias = sum(MEDIA_MIN <= v["score"] < TOP_MIN for v in vagas)
-    novas = sum(v["nova"] for v in vagas)
+    est_ja = [v for v in vagas if v.get("nivel_label") in ("Estágio", "Jovem Aprendiz") or nivel_info(v)[1] in (0, 1)]
+    outras = [v for v in vagas if v not in est_ja]
+    novas = sum(v.get("nova", False) for v in vagas)
     fontes = " · ".join(f"{k} {n}" for k, n in (stats or {}).items()) or "—"
 
+    ia_por_url = {}
+    if analise_ia:
+        for d in analise_ia.get("destaques", []):
+            ia_por_url[(d.get("url") or d.get("link") or "").split("?")[0].rstrip("/")] = d
+
     def stat(n, label):
-        return (f'<td align="center" style="padding:10px 14px;background:#f1f5f9;'
+        return (f'<td align="center" style="padding:10px 12px;background:#f1f5f9;'
                 f'border-radius:8px"><div style="font-size:22px;font-weight:700;'
                 f'color:#4f46e5">{n}</div><div style="font-size:11px;color:#64748b">'
                 f'{label}</div></td><td width="8"></td>')
 
-    cards = ""
-    for i, v in enumerate(vagas[:top_n], 1):
-        c = cor(v["score"])
+    def card(i, v):
+        c = cor(v.get("score", 0))
+        label_n = v.get("nivel_label") or nivel_info(v)[0]
+        badge_nivel = (f'<span style="background:#eef2ff;color:#4338ca;font-size:11px;'
+                       f'padding:2px 8px;border-radius:10px;margin-left:6px">{escape(label_n)}</span>')
         badge_novo = ('<span style="background:#4f46e5;color:#fff;font-size:10px;'
                       'padding:2px 6px;border-radius:8px;margin-left:6px">NOVA</span>'
-                      if v["nova"] else "")
+                      if v.get("nova") else "")
         prazo = fmt_prazo(v.get("prazo", ""))
-        meta = " · ".join(x for x in [v["empresa"], v["cidade"], v["fonte"],
-                                      f"inscrições até {prazo}" if prazo else ""] if x)
-        mot = escape(" • ".join(v["motivos"])) or "—"
-        cards += f'''
+        modal = v.get("modalidade") or modalidade_info(v)
+        url_v = v.get("url") or v.get("link") or ""
+        fonte_v = v.get("fonte") or v.get("source") or ""
+        meta = " · ".join(x for x in [v.get("empresa"), v.get("cidade"), modal if modal != "Não informado" else "",
+                                      fonte_v, f"inscrições até {prazo}" if prazo else ""] if x)
+        mot = escape(" • ".join(v.get("motivos", []))) or "—"
+        chave_u = url_v.split("?")[0].rstrip("/")
+        extra_ia = ""
+        if chave_u in ia_por_url:
+            d = ia_por_url[chave_u]
+            extra_ia = f'<div style="font-size:12px;color:#1e3a8a;margin-bottom:6px"><b>Por que combina:</b> {escape(d.get("motivo_ia", ""))}</div>'
+            if d.get("atencao_ia"):
+                extra_ia += f'<div style="font-size:11px;color:#92400e;margin-bottom:6px"><b>Atenção:</b> {escape(d["atencao_ia"])}</div>'
+        return f'''
 <tr><td style="padding:6px 0">
 <table width="100%" cellpadding="0" cellspacing="0" style="background:#f8fafc;
 border-left:4px solid {c};border-radius:8px"><tr><td style="padding:12px 14px">
-<div style="font-size:15px;font-weight:700;color:#0f172a">{i}. {escape(v["titulo"])}{badge_novo}</div>
+<div style="font-size:15px;font-weight:700;color:#0f172a">{i}. {escape(v.get("titulo") or v.get("title") or "")}{badge_nivel}{badge_novo}</div>
 <div style="font-size:12px;color:#64748b;margin:3px 0">{escape(meta)}</div>
-<div style="font-size:12px;color:#475569;margin-bottom:6px">{mot}</div>
+<div style="font-size:12px;color:#475569;margin-bottom:6px">{mot}</div>{extra_ia}
 <span style="background:{c};color:#fff;font-size:12px;font-weight:700;
-padding:3px 10px;border-radius:12px">{v["score"]}/100</span>
-&nbsp;<a href="{v["url"]}" target="_blank" style="color:#4f46e5;font-size:13px;
+padding:3px 10px;border-radius:12px">{v.get("score", 0)}/100</span>
+&nbsp;<a href="{url_v}" target="_blank" style="color:#4f46e5;font-size:13px;
 text-decoration:none;font-weight:600">Ver vaga →</a>
 </td></tr></table></td></tr>'''
+
+    bloco_ia = ""
+    if analise_ia:
+        fonte_lbl = "Gemini (IA)" if analise_ia.get("fonte") == "gemini" else "Regras do perfil"
+        bloco_ia = f'''<tr><td style="padding:14px 18px 0"><div style="background:#eff6ff;border:1px solid #bfdbfe;
+border-radius:8px;padding:12px 14px"><div style="font-size:12px;font-weight:700;color:#1d4ed8">
+Resumo da análise ({escape(fonte_lbl)})</div>
+<div style="font-size:13px;color:#1e293b;margin-top:4px">{escape(analise_ia.get("analise_geral", ""))}</div>
+</div></td></tr>'''
+
+    cards_est = "".join(card(i, v) for i, v in enumerate(est_ja[:top_n], 1))
+    if not cards_est:
+        cards_est = '<tr><td style="padding:10px;color:#64748b;font-size:13px">Nenhum estágio/jovem aprendiz novo encontrado nesta rodada.</td></tr>'
+    cards_outras = "".join(card(i, v) for i, v in enumerate(outras[:5], 1))
+
+    sec_est = f'''<tr><td style="padding:0 18px"><div style="font-size:16px;font-weight:700;color:#0f172a;
+border-bottom:2px solid #4f46e5;padding-bottom:6px;margin-bottom:6px">🎯 Estágio e Jovem Aprendiz em SP (prioridade)</div>
+<table width="100%" cellpadding="0" cellspacing="0">{cards_est}</table></td></tr>'''
+    sec_outras = ""
+    if cards_outras:
+        sec_outras = f'''<tr><td style="padding:14px 18px 0"><div style="font-size:15px;font-weight:700;color:#0f172a;
+border-bottom:2px solid #94a3b8;padding-bottom:6px;margin-bottom:6px">Outras vagas TI no Estado de SP (trainee/júnior)</div>
+<table width="100%" cellpadding="0" cellspacing="0">{cards_outras}</table></td></tr>'''
 
     return f'''<!DOCTYPE html><html><body style="margin:0;background:#e2e8f0;
 font-family:Arial,Helvetica,sans-serif"><table width="100%" cellpadding="0"
@@ -455,20 +753,21 @@ cellspacing="0"><tr><td align="center" style="padding:16px">
 <table width="600" cellpadding="0" cellspacing="0" style="max-width:600px;
 background:#fff;border-radius:12px;overflow:hidden">
 <tr><td align="center" style="background:#4f46e5;padding:24px;color:#fff">
-<div style="font-size:22px;font-weight:700">Vagas TI - Lucas</div>
-<div style="font-size:12px;opacity:.9;margin-top:4px">{agora} | {total} vagas | {novas} novas</div>
+<div style="font-size:21px;font-weight:700">Vagas TI no Estado de São Paulo</div>
+<div style="font-size:13px;opacity:.95;margin-top:4px">Seu perfil: Estágio / Jovem Aprendiz · Python · SQL · Suporte/Dados</div>
+<div style="font-size:12px;opacity:.85;margin-top:4px">{agora} | {total} vagas em SP | {len(est_ja)} estágio/aprendiz | {novas} novas</div>
 </td></tr>
-<tr><td style="padding:18px"><table cellpadding="0" cellspacing="0"><tr>
-{stat(total, "Total")}{stat(tops, f"Top ({TOP_MIN}+)")}{stat(medias, "Médias")}{stat(novas, "Novas")}
+<tr><td style="padding:18px 18px 14px"><table cellpadding="0" cellspacing="0"><tr>
+{stat(total, "Vagas em SP")}{stat(len(est_ja), "Estágio/Aprendiz")}{stat(sum(v.get("score", 0) >= TOP_MIN for v in vagas), f"Top ({TOP_MIN}+)")}{stat(novas, "Novas")}
 </tr></table></td></tr>
-<tr><td style="padding:0 18px"><div style="font-size:16px;font-weight:700;color:#0f172a;
-border-bottom:2px solid #4f46e5;padding-bottom:6px;margin-bottom:6px">Top {min(top_n, total)} vagas</div>
-<table width="100%" cellpadding="0" cellspacing="0">{cards}</table></td></tr>
+{bloco_ia}
+{sec_est}
+{sec_outras}
 <tr><td align="center" style="padding:20px"><a href="{REPO_URL}"
 style="background:#4f46e5;color:#ffffff;text-decoration:none;font-weight:700;
-padding:12px 24px;border-radius:8px;display:inline-block">Ver todas no GitHub</a></td></tr>
+padding:12px 24px;border-radius:8px;display:inline-block">Ver repositório do agente</a></td></tr>
 <tr><td align="center" style="padding:0 18px 18px;font-size:11px;color:#94a3b8">
-Fontes: {escape(fontes)}<br>Agente Vagas TI v6.2 · gerado automaticamente
+Filtro: somente vagas no Estado de São Paulo e área de TI · Fontes: {escape(fontes)}<br>Agente Vagas TI · gerado automaticamente
 {"<br>Fontes desativadas: " + ", ".join(FONTES_DESATIVADAS) + " (chaves não configuradas)" if FONTES_DESATIVADAS else ""}
 {"<br>Fontes com falha: " + ", ".join(FONTES_COM_FALHA) if FONTES_COM_FALHA and FONTES_COM_FALHA != FONTES_DESATIVADAS else ""}</td></tr>
 </table></td></tr></table></body></html>'''
@@ -476,15 +775,17 @@ Fontes: {escape(fontes)}<br>Agente Vagas TI v6.2 · gerado automaticamente
 
 def envia_email(html, assunto):
     if not EMAIL_PASSWORD:
-        sys.exit("EMAIL_PASSWORD não definido.")
+        raise RuntimeError("EMAIL_PASSWORD não definido.")
     msg = MIMEMultipart("alternative")
     msg["Subject"], msg["From"], msg["To"] = assunto, EMAIL_USER, EMAIL_TO
-    msg.attach(MIMEText(f"Vagas TI - {datetime.now():%d/%m/%Y}\n\nAbra em um cliente com suporte a HTML.", "plain"))
+    resumo_txt = f"Vagas TI em São Paulo - {datetime.now():%d/%m/%Y}\n\nAbra em um cliente com suporte a HTML."
+    msg.attach(MIMEText(resumo_txt, "plain", "utf-8"))
     msg.attach(MIMEText(html, "html", "utf-8"))
-    with smtplib.SMTP_SSL("smtp.gmail.com", 465) as s:
+    with smtplib.SMTP_SSL("smtp.gmail.com", 465, timeout=30) as s:
         s.login(EMAIL_USER, EMAIL_PASSWORD)
         s.sendmail(EMAIL_USER, [EMAIL_TO], msg.as_string())
-    print("Email enviado.")
+    print(f"Email enviado para {EMAIL_TO}.")
+    logger.info(f"Email enviado para {EMAIL_TO}")
 
 
 def send_telegram(msg):
@@ -732,42 +1033,71 @@ def score_job(vaga):
 
 
 def score_job_generic(job, skills):
-    text = (job.get("title", job.get("titulo", "")) + " " + job.get("description", job.get("descricao", ""))).lower()
-    score = min(sum(8 for s in skills if s.lower() and re.search(_pat(s.lower()), text)), 40)
-    score += min(len(acha(PERFIL["ti"], text)) * 4, 20)
-    if acha(PERFIL["nivel"], text):
-        score += 20
-    if acha(["são paulo", "sao paulo", "sp"], text):
-        score += 10
-    elif acha(["remoto", "híbrido", "hibrido"], text):
-        score += 8
-    if acha(["rio de janeiro", "curitiba", "porto alegre", "belo horizonte"], text):
-        score -= 30
-    return max(0, min(100, score))
+    titulo = job.get("titulo") or job.get("title") or ""
+    desc = job.get("descricao") or job.get("description") or ""
+    cidade = job.get("cidade") or job.get("location") or ""
+    sp = no_estado_sp(cidade, f"{titulo} {desc[:200]}", False)
+    v = calcula_score({
+        "titulo": titulo, "descricao": desc, "cidade": cidade,
+        "url": job.get("url") or job.get("link") or "https://x", "tipo": job.get("tipo", ""),
+        "remoto": bool(job.get("remoto")) or modalidade_info(job) == "Remoto" or (not cidade and sp),
+        "workplaceType": job.get("workplaceType", ""),
+        "empresa": job.get("empresa", ""), "data": job.get("data", ""), "prazo": "", "fonte": job.get("fonte") or job.get("source", ""),
+    })
+    # soma bônus pequeno de skills extras do usuário (para busca pública com currículo próprio)
+    tnorm = norm(titulo + " " + desc)
+    extra = sum(3 for s in (skills or [])[:10] if s and re.search(_pat(norm(s)), tnorm))
+    return max(0, min(100, v["score"] + min(extra, 10)))
 
 
-def search_jobs(skills, area=""):
-    queries = [area] if area and area != "Todas as vagas de TI" else TERMOS_BUSCA[:6]
-    queries += [f"estágio {s}" for s in skills[:3]]
+def search_jobs(skills, area="", queries=None):
+    """Busca real (Gupy/Adzuna/Bing) filtrada no Estado de São Paulo e compatível com o perfil."""
+    if queries:
+        q_list = list(queries)
+    elif area and area != "Todas as vagas de TI":
+        q_list = [area]
+    else:
+        q_list = list(TERMOS_BUSCA[:6])
+    for s in (skills or [])[:3]:
+        q = f"estágio {s}"
+        if q not in q_list:
+            q_list.append(q)
     hoje = datetime.now().strftime("%Y-%m-%d")
     jobs, seen = [], set()
-    for q in queries:
-        for v in buscar_todas(q):
-            if valida(v) and v["url"] not in seen:
-                seen.add(v["url"])
-                if v.get("prazo") and v["prazo"] < hoje:
-                    continue
-                v = calcula_score(v)
-                jobs.append({"title": v["titulo"], "link": v["url"], "description": v["descricao"][:200],
-                             "source": v["fonte"], "score": v["score"], "empresa": v["empresa"],
-                             "cidade": v["cidade"], "prazo": v.get("prazo", "")})
-    jobs.sort(key=lambda j: j["score"], reverse=True)
-    return jobs
+    for q in q_list:
+        # estado já é filtrado localmente e na Gupy; tirar "São Paulo" do jobName melhora recall
+        q_clean = re.sub(r"\s+s[ãa]o paulo\b.*$", "", q.strip(), flags=re.I).strip()
+        if not q_clean:
+            q_clean = "ti"
+        for v in buscar_todas(q_clean):
+            url_clean = v["url"].split("?")[0].rstrip("/")
+            if not valida(v) or url_clean in seen:
+                continue
+            seen.add(url_clean)
+            if v.get("prazo") and v["prazo"] < hoje:
+                continue
+            v = calcula_score(v)
+            if not v["sp_ok"] or not v["ti_ok"] or v["score"] < SCORE_MIN:
+                continue
+            jobs.append({
+                "title": v["titulo"], "titulo": v["titulo"],
+                "link": v["url"], "url": v["url"], "description": v["descricao"], "descricao": v["descricao"],
+                "source": v["fonte"], "fonte": v["fonte"], "score": v["score"], "empresa": v["empresa"],
+                "cidade": v["cidade"], "prazo": v.get("prazo", ""), "modalidade": v["modalidade"],
+                "nivel_label": v["nivel_label"], "motivos": v["motivos"], "ti_ok": v["ti_ok"],
+                "sp_ok": True, "tipo": v.get("tipo", ""), "remoto": v.get("remoto", False), "data": v.get("data", ""),
+            })
+    ordenados = ordenar_vagas(jobs)
+    # re-adiciona score calculado por skills customizadas sem perder ordenação por nível
+    for j in ordenados:
+        j["score"] = score_job_generic(j, skills)
+    ordenados.sort(key=lambda j: ({'Estágio': 0, 'Jovem Aprendiz': 1}.get(j.get('nivel_label'), 2), -j['score']))
+    return ordenados
 
 
 # ---------- EXECUÇÃO ----------
 def executar(args):
-    print("=" * 50 + "\n  Agente de Vagas TI v6.2\n" + "=" * 50)
+    print("=" * 50 + "\n  Agente de Vagas TI v6.3 (SP / Estágio / IA)\n" + "=" * 50)
     vagas, hist, stats = coletar()
     if not vagas:
         print("ERRO: nenhuma vaga válida encontrada (verifique fontes/parsers).")
@@ -785,13 +1115,25 @@ def executar(args):
         note.write_text(gera_nota_obsidian(vagas), encoding="utf-8")
         print(f"Nota salva em: {note}")
 
-    html = monta_html(vagas, stats)
-    assunto = f"Vagas TI - {datetime.now():%d/%m/%Y} - {len(vagas)} vagas"
+    analise_ia = None
+    if getattr(args, "ia", False) or args.email or args.dry_run:
+        from ia_vagas import analisar_com_ia
+        analise_ia = analisar_com_ia(vagas, usar_gemini=getattr(args, "ia", False))
+        print(f"Análise ({analise_ia['fonte']}): {analise_ia['analise_geral']}")
+
+    html = monta_html(vagas, stats, analise_ia=analise_ia)
+    est_count = sum(1 for v in vagas if (v.get("nivel_label") or nivel_info(v)[0]) in ("Estágio", "Jovem Aprendiz"))
+    assunto = f"Vagas TI em SP - {est_count} estágio/aprendiz - {datetime.now():%d/%m/%Y}"
     if args.dry_run:
         (BASE / "preview.html").write_text(html, encoding="utf-8")
         print("preview.html gerado.")
     elif args.email:
-        envia_email(html, assunto)
+        try:
+            envia_email(html, assunto)
+        except Exception as e:
+            logger.error(f"Falha ao enviar e-mail: {type(e).__name__}: {e}")
+            print(f"ERRO ao enviar e-mail: {type(e).__name__}: {e}")
+            return False
     if args.telegram:
         linhas = [f"Vagas TI: {len(vagas)} vagas ({sum(v['nova'] for v in vagas)} novas)"]
         linhas += [f"{v['score']} | {v['titulo']} | {', '.join(v.get('motivos', []))} | {v['url']}" for v in vagas[:5]]
@@ -806,6 +1148,7 @@ def main():
     ap.add_argument("--dry-run", action="store_true", help="gera preview.html sem enviar")
     ap.add_argument("--debug", action="store_true", help="mostra campos e estados brutos da Gupy")
     ap.add_argument("--telegram", action="store_true", help="envia resumo via Telegram")
+    ap.add_argument("--ia", action="store_true", help="usa Gemini para selecionar/justificar vagas (fallback regras)")
     ap.add_argument("--schedule", action="store_true", help="modo agendado (a cada 24h)")
     ap.add_argument("--candidatura", type=str, help="registrar candidatura")
     ap.add_argument("--status", type=str, default="candidatado", choices=list(APPLICATION_STATUSES))

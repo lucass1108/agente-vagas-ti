@@ -120,15 +120,12 @@ def test_exportacao_pdf_uma_pagina():
             "destaques": [], "idiomas": ["Ingles intermediario"]}
     p = exportar_pdf(base, idioma="pt")
     assert p.exists()
-    # conta paginas com pypdf se disponivel
-    try:
-        from pypdf import PdfReader
-        reader = PdfReader(str(p))
-        assert len(reader.pages) == 1
-        texto = reader.pages[0].extract_text()
-        assert len(texto) > 0
-    except ImportError:
-        pass
+    # valida 1 pagina e texto selecionavel com pdfplumber (dependencia do projeto)
+    import pdfplumber
+    with pdfplumber.open(str(p)) as pdf:
+        assert len(pdf.pages) == 1
+        texto = pdf.pages[0].extract_text() or ""
+        assert len(texto.strip()) > 0
 
 
 def test_exportacao_pt_en():

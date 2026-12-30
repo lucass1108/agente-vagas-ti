@@ -52,21 +52,35 @@ flowchart LR
 
 ---
 
-## Como o score funciona
+## Como o score funciona (v6.3 — Estado de SP + Estágio)
+
+Filtros obrigatórios (antes de aprovar):
+- **Estado de São Paulo:** capital, região metropolitana e interior de SP (UF `SP` ou `São Paulo` após separador, ou município de SP). Vagas de outros estados são descartadas (`PERMITIR_REMOTO_FORA_SP = False` por padrão).
+- **TI real:** exige sinal forte de TI no título (TI, software, sistemas, Python, SQL, dados, suporte, etc.) e bloqueia falsos positivos (engenharia civil/mecânica, obras, marketing/redes sociais, aeronaves, alimentos, química, "desenvolvimento de produto", etc.).
 
 Cada vaga recebe pontuação de 0 a 100:
 
 | Critério | Peso | Descrição |
 |---|---|---|
-| Nível compatível | +25 | estágio, aprendiz, trainee, júnior |
-| Área TI | +20 | ti, tecnologia, software, sistemas, dados, etc. |
-| Stack | +até 30 | python=8, sql=6, flask=4, mysql=4, git=3, node=3, javascript=3, html=2, css=1, dados/data=4, suporte=3, backend/back-end=4, desenvolvimento/desenvolvedor=3, sistemas=2, api=2, automação=3 |
-| Localização | +15 | SP ou remoto |
-| Recente | +10 | ≤ 7 dias |
-| Penalidade (nível acima) | −50 | sênior, pleno, especialista, líder, coordenador, gerente, arquiteto, staff, tech lead |
-| Penalidade (fora da região) | −20 | cidade fora da região (exceto remoto) |
+| Estágio | +30 | prioridade máxima |
+| Jovem Aprendiz | +28 | segunda prioridade |
+| Trainee / Júnior / Auxiliar | +18 | complemento |
+| Área TI | +22 | validada por `eh_ti()` |
+| Stack do Lucas | +até 25 | Python, SQL, MySQL, Flask, HTML, CSS, Git, Linux, Windows, Excel, dados |
+| Localização em SP | +15 (ou +12 se remoto em SP) | informa cidade e modalidade (híbrido/presencial) |
+| Recente | +10 | publicada há ≤ 7 dias |
+| Nível acima | −50 | sênior, pleno, especialista, líder, gerente etc. |
 
-Vagas com score < 30 ou não-TI são descartadas. Top: score ≥ 60. Médias: 40–59.
+A ordenação coloca **Estágio → Jovem Aprendiz → Júnior/Trainee** e, dentro de cada grupo, maior score. Vagas com score < 35, fora de SP ou não-TI são descartadas.
+
+## IA de vagas (`ia_vagas.py`)
+
+- `analisar_com_ia(vagas, usar_gemini=True)` seleciona até 10 vagas reais e explica **por que combinam** com o Lucas e **o que confirmar**.
+- **Com `GEMINI_API_KEY`:** envia ao Gemini só uma lista JSON compacta das candidatas (aviso: com IA, o texto é enviado ao Google). Valida os `id` retornados — qualquer vaga inventada/alucinada é descartada. Timeout de 20s, 2 tentativas e log em `agente.log`.
+- **Sem chave ou em caso de erro/timeout:** faz *fallback* automático para análise por regras (`fonte = "regras"`), rotulada de forma transparente (nunca finge ser Gemini). Sem chave, **nada** é enviado à rede externa.
+- CLI: `python vagas_agent.py --email --ia` ou `--dry-run --ia`.
+- No Streamlit (`Buscar Vagas`), os resultados já vêm filtrados para **SP + TI + perfil**, e há a seção **"Seleção para o seu perfil (Estágio/JA em SP)"** e o botão **"Analisar top vagas com IA (Gemini)"**.
+- O GitHub Actions (`vagas.yml`) roda seg–sex às 8h (BRT) com `EMAIL_PASSWORD`, `ADZUNA_*` e (se cadastrado) `GEMINI_API_KEY` vindos dos Secrets, envia o e-mail para `lucasbarbosapedro1108@gmail.com` e atualiza `ultimas_vagas.json` para o Streamlit.
 
 ---
 
@@ -206,12 +220,5 @@ MIT License — veja [LICENSE](LICENSE) para detalhes.
 
 ## Mini-agente de Curriculo (agente_curriculo_ia.py)
 
-Comandos: --analisar, --editar, --sugestoes, --adaptar, --exportar, --versoes, --desfazer, --chat, --perguntas, --arquivo <path>
-Modulo curriculo/: leitor, analisador, editor, sugestoes, adaptador, versoes, exportador.
-
-
-## Mini-agente de Curriculo (agente_curriculo_ia.py)
-
-Comandos: --analisar, --editar, --sugestoes, --adaptar, --exportar, --versoes, --desfazer, --chat, --perguntas, --arquivo <path>
-Modulo curriculo/: leitor, analisador, editor, sugestoes, adaptador, versoes, exportador.
-Nota do curriculo real: 100/100 (apos calibracao). Exportacao PDF (1 pagina, texto selecionavel) em PT e EN.
+Comandos: `--analisar`, `--editar`, `--sugestoes`, `--adaptar`, `--exportar`, `--versoes`, `--desfazer`, `--chat`, `--perguntas`, `--arquivo <path>`
+Modulo `curriculo/`: leitor, analisador, editor, sugestoes, adaptador, versoes, exportador (PDF 1 página com texto selecionável e DOCX, PT e EN).

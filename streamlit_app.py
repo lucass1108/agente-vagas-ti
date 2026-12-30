@@ -386,7 +386,16 @@ ADMIN_PROFILE = {
 }
 
 ADMIN_KEY = os.environ.get("ADMIN_KEY", "")
-GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "")
+def _get_gemini_key():
+    k = os.environ.get("GEMINI_API_KEY", "")
+    if k:
+        return k
+    try:
+        return st.secrets.get("GEMINI_API_KEY", "") or ""
+    except Exception:
+        return ""
+
+GEMINI_API_KEY = _get_gemini_key()
 
 # ============================================================
 # FUNÇÕES
@@ -421,26 +430,16 @@ def extract_experience_years(text):
     return 0
 
 def score_job_generic(job, skills):
-    text = (job.get("title", "") + " " + job.get("description", "")).lower()
-    score = 0
-    skill_hits = sum(1 for s in skills if s in text)
-    score += min(skill_hits * 8, 40)
-    ti_kw = ["ti", "tecnologia", "suporte", "desenvolvimento", "dados", "sistemas",
-             "informática", "informatica", "help desk", "analista", "dev", "software"]
-    area_hits = sum(1 for kw in ti_kw if kw in text)
-    score += min(area_hits * 4, 20)
-    level_kw = ["jovem aprendiz", "estágio", "estagiário", "aprendiz", "trainee", "estagiario"]
-    if any(kw in text for kw in level_kw):
-        score += 20
-    if "são paulo" in text or "sao paulo" in text or "sp" in text:
-        score += 10
-    elif "remoto" in text or "híbrido" in text or "hibrido" in text:
-        score += 8
-    other_cities = ["rio de janeiro", "curitiba", "porto alegre", "belo horizonte", "salvador",
-                    "fortaleza", "recife", "brasília", "manaus", "florianópolis"]
-    if any(c in text for c in other_cities):
-        score -= 30
-    return max(0, min(100, score))
+    """Delega ao motor principal (SP estado + TI real + perfil), sem bug de 'sp' em 'especialista'."""
+    try:
+        from vagas_agent import score_job_generic as _sjg
+        return _sjg(job, skills or [])
+    except Exception:
+        text = (job.get("title", "") + " " + job.get("description", "")).lower()
+        score = min(sum(8 for s in (skills or []) if s and s in text), 40)
+        if re.search(r"\b(sp)\b|s[ãa]o paulo", text):
+            score += 10
+        return max(0, min(100, score))
 
 import requests
 from bs4 import BeautifulSoup
@@ -457,72 +456,50 @@ def fetch_with_retry(url, headers, max_retries=3):
             time.sleep(2)
     return None
 
-def search_jobs(skills, area=""):
-    area_queries = {
-        "Todas as vagas de TI": [
-            "jovem aprendiz ti São Paulo", "estágio ti São Paulo",
-            "estágio ti suporte São Paulo", "estágio desenvolvimento São Paulo",
-            "estágio dados São Paulo", "estágio help desk São Paulo",
-            "trainee ti São Paulo",
-        ],
-        "Jovem Aprendiz TI": ["jovem aprendiz ti São Paulo", "jovem aprendiz tecnologia São Paulo", "jovem aprendiz informatica São Paulo"],
-        "Estagio Suporte Tecnico": ["estágio suporte técnico São Paulo", "estágio suporte ti São Paulo", "estágio help desk São Paulo"],
-        "Estagio Desenvolvimento (Backend)": ["estágio desenvolvimento backend São Paulo", "estágio desenvolvedor python São Paulo", "estágio back-end São Paulo"],
-        "Estagio Desenvolvimento (Frontend)": ["estágio desenvolvimento frontend São Paulo", "estágio desenvolvedor web São Paulo", "estágio frontend react São Paulo"],
-        "Estagio Desenvolvimento (Full Stack)": ["estágio desenvolvimento full stack São Paulo", "estágio desenvolvedor fullstack São Paulo"],
-        "Estagio Dados / BI": ["estágio dados São Paulo", "estágio analista dados São Paulo", "estágio business intelligence São Paulo"],
-        "Estagio Infraestrutura / Redes": ["estágio infraestrutura São Paulo", "estágio redes São Paulo", "estágio infra ti São Paulo"],
-        "Estagio Help Desk": ["estágio help desk São Paulo", "estágio suporte técnico São Paulo"],
-        "Estagio Analista de Sistemas": ["estágio analista sistemas São Paulo", "estágio analista ti São Paulo"],
-        "Trainee TI": ["trainee ti São Paulo", "trainee tecnologia São Paulo"],
-    }
-    queries = area_queries.get(area, ["estágio ti São Paulo", "jovem aprendiz ti São Paulo"])
-    for skill in skills[:3]:
-        queries.append(f"estágio {skill} São Paulo")
-    if area and area not in area_queries:
-        queries.insert(0, f"estágio {area} São Paulo")
+AREA_QUERIES = {
+    "Todas as vagas de TI": [
+        "estágio ti", "estágio desenvolvimento", "estágio python",
+        "estágio dados", "estágio suporte", "jovem aprendiz ti",
+    ],
+    "Jovem Aprendiz TI": ["jovem aprendiz ti", "jovem aprendiz tecnologia", "jovem aprendiz informatica"],
+    "Estagio Suporte Tecnico": ["estágio suporte técnico", "estágio suporte ti", "estágio help desk"],
+    "Estagio Desenvolvimento (Backend)": ["estágio desenvolvimento", "estágio python", "estágio back-end"],
+    "Estagio Desenvolvimento (Frontend)": ["estágio frontend", "estágio desenvolvedor web", "estágio react"],
+    "Estagio Desenvolvimento (Full Stack)": ["estágio full stack", "estágio desenvolvimento"],
+    "Estagio Dados / BI": ["estágio dados", "estágio analista dados", "estágio business intelligence"],
+    "Estagio Infraestrutura / Redes": ["estágio infraestrutura ti", "estágio redes computadores", "estágio infra"],
+    "Estagio Help Desk": ["estágio help desk", "estágio suporte técnico"],
+    "Estagio Analista de Sistemas": ["estágio sistemas", "estágio analista sistemas"],
+    "Trainee TI": ["trainee ti", "trainee tecnologia"],
+}
 
-    jobs = []
-    seen = set()
-    headers = {
-        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120.0.0.0 Safari/537.36",
-        "Accept-Language": "pt-BR,pt;q=0.9",
-    }
-    for query in queries:
-        try:
-            url = f"https://www.bing.com/search?q={quote_plus(query)}"
-            resp = fetch_with_retry(url, headers)
-            if not resp:
-                continue
-            soup = BeautifulSoup(resp.text, "html.parser")
-            for result in soup.select("li.b_algo"):
-                title_el = result.select_one("h2 a")
-                snippet_el = result.select_one(".b_caption p")
-                if not title_el:
-                    continue
-                title = title_el.get_text(strip=True)
-                link = title_el.get("href", "")
-                snippet = snippet_el.get_text(strip=True) if snippet_el else ""
-                combined = (title + " " + snippet).lower()
-                ti_kw = ["ti", "tecnologia", "suporte", "desenvolvimento", "dados", "sistemas",
-                         "informática", "informatica", "help desk", "analista", "dev", "software",
-                         "hardware", "redes", "python", "sql", "flask", "mysql", "estágio", "estagio",
-                         "aprendiz", "trainee", "jovem aprendiz"]
-                if not any(kw in combined for kw in ti_kw):
-                    continue
-                other = ["rio de janeiro", "curitiba", "porto alegre", "belo horizonte", "salvador",
-                         "fortaleza", "recife", "brasília", "manaus", "florianópolis"]
-                if any(c in combined for c in other):
-                    continue
-                key = title.lower().strip()
-                if key in seen:
-                    continue
-                seen.add(key)
-                jobs.append({"title": title, "link": link, "description": snippet, "source": "Bing"})
-            time.sleep(0.5)
-        except Exception:
+def search_jobs(skills, area="", queries=None):
+    """Busca vagas reais de TI no Estado de São Paulo (Gupy/Adzuna/Bing via vagas_agent)."""
+    queries = queries or AREA_QUERIES.get(area, [area] if area else None)
+    try:
+        from vagas_agent import search_jobs as _sj
+        res = _sj(skills or [], area=area, queries=queries)
+        if res:
+            return res
+    except Exception as e:
+        st.warning(f"Busca ao vivo falhou ({e}); tentando vagas salvas do dia.")
+    # fallback: ultimas_vagas.json (gerado diariamente pelo GitHub Actions)
+    fallback = []
+    for v in load_latest_jobs():
+        v2 = {
+            "title": v.get("titulo", ""), "link": v.get("url", ""),
+            "description": v.get("descricao", "")[:300], "source": v.get("fonte", ""),
+            "score": v.get("score", 0), "empresa": v.get("empresa", ""),
+            "cidade": v.get("cidade", ""), "modalidade": v.get("modalidade", ""),
+            "nivel_label": v.get("nivel_label", ""), "motivos": v.get("motivos", []),
+        }
+        v2["score"] = score_job_generic(v2, skills or [])
+        if area and area != "Todas as vagas de TI":
+            # filtro leve por área quando vier do cache do dia
             pass
-    return jobs
+        fallback.append(v2)
+    fallback.sort(key=lambda j: j.get("score", 0), reverse=True)
+    return fallback
 
 def gemini_available():
     now = time.time()
@@ -534,44 +511,52 @@ def gemini_available():
     return True, 0
 
 def call_gemini(prompt, context=""):
-    if not GEMINI_API_KEY:
+    key = GEMINI_API_KEY or _get_gemini_key()
+    if not key:
         return "Chave do Gemini nao configurada. Adicione GEMINI_API_KEY nos Secrets do Streamlit."
     available, wait = gemini_available()
     if not available:
         return f"Limite de requisicoes atingido. Aguarde {wait} segundos."
     try:
-        import urllib.request
-        url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key={GEMINI_API_KEY}"
+        import urllib.request, logging
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{os.environ.get('GEMINI_MODEL', 'gemini-2.0-flash')}:generateContent?key={key}"
         full_prompt = f"""Voce e um assistente de carreira especializado em vagas de TI para Lucas Barbosa Pedro.
 
 PERFIL DO LUCAS:
-- Nome: Lucas Barbosa Pedro
-- Localizacao: Sao Paulo - SP
+- Localizacao: Estado de Sao Paulo (capital, regiao metropolitana e interior de SP)
 - Formacao: ADS (UNIFECAF, 2 semestre)
-- Skills: Python, SQL, Flask, MySQL, Git, HTML/CSS, Windows, Redes, Linux
+- Skills: Python, SQL, Flask, MySQL, Git, HTML/CSS, Windows, Redes basicas, Linux
 - Experiencia: Backoffice/Atendimento (Sercom/Claro) desde jan/2026
 - Projetos: FinanceTracker (Python+Flask+MySQL), BrutalFit Expo (Python+MySQL)
 - Diferenciais: Medalhista CUCO/USP (ouro), OBMEP, OMASP; ingles intermediario
-- Objetivo: Jovem Aprendiz / Estagio em TI (suporte, dados ou desenvolvimento)
+- Objetivo: Estagio ou Jovem Aprendiz em TI (desenvolvimento back-end Python, dados ou suporte) NO ESTADO DE SAO PAULO
 
+REGRAS IMPORTANTES:
+- Foque SOMENTE em vagas no Estado de Sao Paulo e no perfil acima, principalmente ESTAGIO e JOVEM APRENDIZ.
+- NUNCA invente vagas, links, empresas ou salarios. So cite vagas e links que estiverem no CONTEXTO abaixo.
+- Se nao houver vagas suficientes no contexto, diga isso e sugira buscar na aba 'Buscar Vagas' (sem inventar vagas).
+- Nao invente numeros/metricas na fala do candidato.
+
+CONTEXTO (dados reais disponiveis):
 {context}
 
-Responda de forma concisa e util. Use portugues brasileiro.
+Responda de forma concisa e util em portugues brasileiro.
 
 Pergunta: {prompt}"""
         data = json.dumps({
             "contents": [{"parts": [{"text": full_prompt}]}],
-            "generationConfig": {"temperature": 0.7, "maxOutputTokens": 1024},
+            "generationConfig": {"temperature": 0.3, "maxOutputTokens": 1200},
         }).encode()
         req = urllib.request.Request(url, data=data, headers={"Content-Type": "application/json"})
-        resp = urllib.request.urlopen(req, timeout=30)
+        resp = urllib.request.urlopen(req, timeout=20)
         result = json.loads(resp.read())
         text = result["candidates"][0]["content"]["parts"][0]["text"]
         st.session_state.gemini_last_call = time.time()
         st.session_state.gemini_call_count += 1
         return text
     except Exception as e:
-        return f"Erro ao chamar Gemini: {str(e)}"
+        logging.getLogger("agente_vagas").error(f"call_gemini erro: {type(e).__name__}: {e}")
+        return f"Erro ao chamar Gemini: {type(e).__name__}. Tente novamente em instantes."
 
 def chatbot_response(msg):
     msg_lower = msg.lower().strip()
@@ -843,11 +828,17 @@ elif page == "Buscar Vagas":
         st.info(f"Vagas do dia: {len(latest)} encontradas (atualizadas pelo GitHub Actions)")
 
     if st.button("Buscar Vagas Agora", type="primary"):
-        with st.spinner("Buscando vagas... (pode levar ate 30s)"):
+        with st.spinner("Buscando vagas em SP (Gupy/Adzuna/Bing)... (pode levar ate 60s)"):
             try:
                 jobs = search_jobs(skills, area)
                 st.session_state.jobs = jobs
                 st.session_state.searched = True
+                st.session_state.analise_ia = None
+                try:
+                    from ia_vagas import analisar_por_regras
+                    st.session_state.analise_ia = analisar_por_regras(jobs, top_n=10)
+                except Exception:
+                    pass
 
                 if len(jobs) == 0:
                     st.warning("Nenhuma vaga encontrada. Tente novamente.")
@@ -888,23 +879,63 @@ elif page == "Buscar Vagas":
             with colf1:
                 min_score = st.slider("Score mínimo", 0, 100, 0)
             with colf2:
-                modalidade = st.selectbox("Modalidade", ["Todas", "Remoto", "Presencial"])
+                modalidade = st.selectbox("Modalidade", ["Todas", "Remoto", "Híbrido", "Presencial"])
             with colf3:
                 termo_filtro = st.text_input("Filtrar por texto", "")
             filtered = [j for j in scored if score_job_generic(j, skills) >= min_score]
             if termo_filtro:
                 filtered = [j for j in filtered if termo_filtro.lower() in (j.get("title","")+j.get("description","")).lower()]
             if modalidade != "Todas":
-                filtered = [j for j in filtered if modalidade.lower() in (j.get("title","")+j.get("description","")).lower() or (modalidade == "Remoto" and "remoto" in (j.get("title","")+j.get("description","")).lower())]
+                filtered = [j for j in filtered if modalidade.lower() in (j.get("modalidade", "") + " " + j.get("title", "") + " " + j.get("description", "")).lower()]
 
-        st.subheader(f"Resultados filtrados ({len(filtered)} vagas)")
+        # ---------- Análise inteligente do perfil (IA Gemini + fallback regras) ----------
+        st.subheader("🎯 Seleção para o seu perfil (Estágio/JA em SP)")
+        st.caption("Com IA (Gemini), o texto das vagas e do seu perfil é enviado ao Google. Sem chave configurada, uso regras locais do perfil.")
+        colb1, colb2 = st.columns([2, 3])
+        with colb1:
+            btn_ia = st.button("Analisar top vagas com IA (Gemini)", type="secondary")
+        with colb2:
+            tem_key = bool(GEMINI_API_KEY or _get_gemini_key())
+            st.caption("Gemini configurado: " + ("sim ✅" if tem_key else "não (fallback para regras)"))
+        if btn_ia:
+            with st.spinner("Analisando vagas..."):
+                try:
+                    from ia_vagas import analisar_com_ia
+                    st.session_state.analise_ia = analisar_com_ia(
+                        jobs, usar_gemini=True, api_key=GEMINI_API_KEY or _get_gemini_key(), top_n=10
+                    )
+                except Exception as e:
+                    st.error(f"Falha na análise: {type(e).__name__}: {e}")
+        analise = st.session_state.get("analise_ia")
+        if analise:
+            fonte_txt = "Gemini (IA)" if analise.get("fonte") == "gemini" else "Regras do perfil (sem envio ao Google)"
+            st.info(f"**Fonte da análise:** {fonte_txt} — {analise.get('analise_geral', '')}")
+            if analise.get("mensagem_status"):
+                st.caption(analise["mensagem_status"])
+            for i, d in enumerate(analise.get("destaques", []), 1):
+                label_n = d.get("nivel_label") or d.get("nivel", "")
+                cidade_d = d.get("cidade", "")
+                modal_d = d.get("modalidade", "")
+                with st.expander(f"#{i} [{d.get('score', 0)}] {d.get('titulo', d.get('title', ''))[:65]} — {cidade_d}"):
+                    st.markdown(f"**Nível:** {label_n} | **Modalidade:** {modal_d} | **Cidade:** {cidade_d}")
+                    st.markdown(f"**Empresa:** {d.get('empresa', '')} | **Fonte:** {d.get('fonte', d.get('source', ''))}")
+                    st.success(f"**Por que combina:** {d.get('motivo_ia', '')}")
+                    if d.get("atencao_ia"):
+                        st.warning(f"**Atenção:** {d['atencao_ia']}")
+                    link_d = d.get("url") or d.get("link", "")
+                    st.markdown(f"**Link da vaga:** [{link_d}]({link_d})")
+
+        st.subheader(f"Todas as vagas encontradas ({len(filtered)} vagas)")
 
         for job in filtered[:30]:
             s = score_job_generic(job, skills)
             color_class = "score-high" if s >= 70 else ("score-med" if s >= 40 else "score-low")
-            with st.expander(f"[{s}] {job['title'][:70]}"):
+            with st.expander(f"[{s}] {job['title'][:65]} — {job.get('cidade', '')}"):
                 st.markdown(f'<span class="score-badge {color_class}">{s}/100</span>', unsafe_allow_html=True)
+                st.markdown(f"**Empresa:** {job.get('empresa', '?')} | **Cidade:** {job.get('cidade', '?')} | **Modalidade:** {job.get('modalidade', '?')}")
                 st.markdown(f"**Fonte:** {job.get('source', '?')}")
+                if job.get("motivos"):
+                    st.markdown("**Por que este score:** " + " · ".join(job["motivos"][:5]))
                 st.markdown(f"**Descricao:** {job['description'][:200]}")
                 st.markdown(f"**Link:** [{job['link']}]({job['link']})")
                 job_text = (job.get("title", "") + " " + job.get("description", "")).lower()
@@ -917,10 +948,10 @@ elif page == "Buscar Vagas":
             import csv, io
             buf = io.StringIO()
             w = csv.writer(buf)
-            w.writerow(["titulo", "score", "fonte", "link", "descricao"])
+            w.writerow(["titulo", "nivel", "empresa", "cidade", "modalidade", "score", "fonte", "link"])
             for job in filtered:
-                w.writerow([job.get("title",""), score_job_generic(job, skills), job.get("source",""), job.get("link",""), job.get("description","")[:200]])
-            st.download_button("Exportar CSV", buf.getvalue(), file_name="vagas_filtradas.csv", mime="text/csv")
+                w.writerow([job.get("title",""), job.get("nivel_label",""), job.get("empresa",""), job.get("cidade",""), job.get("modalidade",""), score_job_generic(job, skills), job.get("source",""), job.get("link","")])
+            st.download_button("Exportar CSV", buf.getvalue(), file_name="vagas_sp_filtradas.csv", mime="text/csv")
 
 # ============================================================
 # PÁGINAS ADMIN
@@ -1047,9 +1078,9 @@ elif page == "Currículo IA":
     else:
         st.title("Analytics")
         try:
-            from vagas_agent import load_applications, get_application_stats, APPLICATION_STATUSES, load_history
+            from vagas_agent import load_applications, get_application_stats, APPLICATION_STATUSES, carrega_hist
             apps = load_applications()
-            history = load_history()
+            history = {"seen": list(carrega_hist())}
 
             col1, col2, col3, col4 = st.columns(4)
             col1.metric("Vagas vistas", len(history.get("seen", [])))
@@ -1097,11 +1128,12 @@ elif page == "Agente IA":
         st.title("Agente IA - Assistente de Carreira")
         st.markdown("Converse com o agente de IA para obter ajuda com vagas, candidaturas, entrevistas e carreira.")
 
+        st.caption("Com IA, o texto enviado na conversa e o contexto do perfil são enviados ao Google.")
         context_parts = []
         try:
-            from vagas_agent import load_applications, load_history, get_application_stats, get_followup_reminders
+            from vagas_agent import load_applications, carrega_hist, get_application_stats, get_followup_reminders
             apps = load_applications()
-            history = load_history()
+            history = {"seen": list(carrega_hist())}
             reminders = get_followup_reminders()
             stats = get_application_stats()
 
@@ -1114,15 +1146,28 @@ elif page == "Agente IA":
                 for app, days in reminders:
                     context_parts.append(f"  - {app['vaga']} ({days} dias sem resposta)")
             context_parts.append(f"VAGAS VISTAS: {len(history.get('seen', []))}")
-        except Exception:
-            pass
+        except Exception as e:
+            context_parts.append(f"(Historico indisponivel: {type(e).__name__})")
 
-        if st.session_state.jobs:
-            jobs = st.session_state.jobs
-            context_parts.append(f"VAGAS ENCONTRADAS NA ULTIMA BUSCA: {len(jobs)}")
-            top = sorted(jobs, key=lambda j: score_job_generic(j, st.session_state.resume_skills), reverse=True)[:5]
+        jobs_ctx = st.session_state.jobs or []
+        if not jobs_ctx:
+            # usa vagas reais salvas do dia (Estado de SP) para o agente nunca ficar sem vagas reais
+            for v in load_latest_jobs()[:15]:
+                jobs_ctx.append({
+                    "title": v.get("titulo", ""), "empresa": v.get("empresa", ""),
+                    "cidade": v.get("cidade", ""), "modalidade": v.get("modalidade", ""),
+                    "link": v.get("url", ""), "score": v.get("score", 0),
+                    "nivel_label": v.get("nivel_label", ""),
+                })
+        if jobs_ctx:
+            context_parts.append(f"VAGAS REAIS DISPONIVEIS (ESTADO DE SAO PAULO): {len(jobs_ctx)}")
+            top = sorted(jobs_ctx, key=lambda j: score_job_generic(j, st.session_state.resume_skills), reverse=True)[:12]
             for job in top:
-                context_parts.append(f"  - {job['title'][:50]} (score: {score_job_generic(job, st.session_state.resume_skills)})")
+                context_parts.append(
+                    f"  - Titulo: {job.get('title','')[:70]} | Nivel: {job.get('nivel_label','')} | Empresa: {job.get('empresa','')} "
+                    f"| Cidade: {job.get('cidade','')} | Modalidade: {job.get('modalidade','')} | Score: {score_job_generic(job, st.session_state.resume_skills)} "
+                    f"| Link: {job.get('link','')}"
+                )
 
         if st.session_state.resume_skills:
             context_parts.append(f"SKILLS DO CURRICULO: {', '.join(st.session_state.resume_skills)}")
