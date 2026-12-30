@@ -627,7 +627,7 @@ def coletar():
     vistos, chaves, unicas = set(), set(), []
     descartes = {"invalida/duplicada": 0, "fora de SP": 0, "encerrada": 0, "não TI/score baixo": 0}
     for v in bruto:
-        url_clean = (v.get("url") or "").split("?")[0].rstrip("/")
+        url_clean = (v.get("url") or "").split("#")[0].split("?")[0].rstrip("/")
         chave = (norm(v.get("titulo", "")), norm(v.get("empresa", "")))
         if not valida(v) or url_clean in vistos or (v.get("empresa") and chave in chaves):
             descartes["invalida/duplicada"] += 1
@@ -645,17 +645,18 @@ def coletar():
             continue
         unicas.append(v)
     unicas = ordenar_vagas(unicas)
+    hist = carrega_hist()
     try:
         import db as _db
         _db.init_db()
         for v in unicas:
             v["nova"] = _db.upsert_vaga(v)
-        hist = set()
     except Exception as e:
-        logger.warning(f"DB indisponível, usando histórico JSON: {e}")
-        hist = carrega_hist()
+        logger.warning(f"DB indisponível, usando histórico JSON de envios confirmados: {e}")
+        hist_canon = {h.split("#")[0].split("?")[0].rstrip("/") for h in hist}
         for v in unicas:
-            v["nova"] = v["url"] not in hist
+            uc = (v.get("url") or "").split("#")[0].split("?")[0].rstrip("/")
+            v["nova"] = uc not in hist_canon
     print(f"Bruto por fonte: {stats or 'nenhuma'} | aprovadas: {len(unicas)}")
     print(f"Descartadas: {descartes}")
     if FONTES_COM_FALHA:
@@ -670,12 +671,23 @@ def cor(score):
     return "#16a34a" if score >= TOP_MIN else "#f59e0b" if score >= MEDIA_MIN else "#ef4444"
 
 
-def monta_html(vagas, stats=None, top_n=12, analise_ia=None):
+def selecionar_vagas_email(vagas, top_n=12, recorrentes_n=6):
+    """Divide as vagas do e-mail em (novas desde o último envio confirmado, já enviadas antes e ainda abertas).
+
+    A mesma seleção é usada para montar o HTML e para marcar enviada_em APÓS envio confirmado —
+    só é marcada como enviada a vaga que realmente apareceu no e-mail enviado.
+    """
+    ordenadas = ordenar_vagas(list(vagas))
+    novas = [v for v in ordenadas if v.get("nova", False)][:top_n]
+    recorrentes = [v for v in ordenadas if not v.get("nova", False)][:recorrentes_n]
+    return novas, recorrentes
+
+
+def monta_html(vagas, stats=None, top_n=12, analise_ia=None, recorrentes_n=6):
     agora = datetime.now().strftime("%d/%m/%Y %H:%M")
     total = len(vagas)
     est_ja = [v for v in vagas if v.get("nivel_label") in ("Estágio", "Jovem Aprendiz") or nivel_info(v)[1] in (0, 1)]
-    outras = [v for v in vagas if v not in est_ja]
-    novas = sum(v.get("nova", False) for v in vagas)
+    novas = sum(1 for v in vagas if v.get("nova", False))
     fontes = " · ".join(f"{k} {n}" for k, n in (stats or {}).items()) or "—"
 
     ia_por_url = {}
@@ -733,19 +745,24 @@ Resumo da análise ({escape(fonte_lbl)})</div>
 <div style="font-size:13px;color:#1e293b;margin-top:4px">{escape(analise_ia.get("analise_geral", ""))}</div>
 </div></td></tr>'''
 
-    cards_est = "".join(card(i, v) for i, v in enumerate(est_ja[:top_n], 1))
-    if not cards_est:
-        cards_est = '<tr><td style="padding:10px;color:#64748b;font-size:13px">Nenhum estágio/jovem aprendiz novo encontrado nesta rodada.</td></tr>'
-    cards_outras = "".join(card(i, v) for i, v in enumerate(outras[:5], 1))
+    novas_ex, rec_ex = selecionar_vagas_email(vagas, top_n=top_n, recorrentes_n=recorrentes_n)
+    cards_novas = "".join(card(i, v) for i, v in enumerate(novas_ex, 1))
+    if not cards_novas:
+        cards_novas = ('<tr><td style="padding:10px 4px;color:#64748b;font-size:13px">'
+                       'Nenhuma vaga nova desde o último envio confirmado. '
+                       'Abaixo estão as melhores vagas ainda abertas que você já recebeu.</td></tr>')
 
-    sec_est = f'''<tr><td style="padding:0 18px"><div style="font-size:16px;font-weight:700;color:#0f172a;
-border-bottom:2px solid #4f46e5;padding-bottom:6px;margin-bottom:6px">🎯 Estágio e Jovem Aprendiz em SP (prioridade)</div>
-<table width="100%" cellpadding="0" cellspacing="0">{cards_est}</table></td></tr>'''
-    sec_outras = ""
-    if cards_outras:
-        sec_outras = f'''<tr><td style="padding:14px 18px 0"><div style="font-size:15px;font-weight:700;color:#0f172a;
-border-bottom:2px solid #94a3b8;padding-bottom:6px;margin-bottom:6px">Outras vagas TI no Estado de SP (trainee/júnior)</div>
-<table width="100%" cellpadding="0" cellspacing="0">{cards_outras}</table></td></tr>'''
+    sec_novas = f'''<tr><td style="padding:0 18px"><div style="font-size:16px;font-weight:700;color:#0f172a;
+border-bottom:2px solid #4f46e5;padding-bottom:6px;margin-bottom:4px">🆕 Novas desde o último envio</div>
+<div style="font-size:12px;color:#64748b;margin-bottom:6px">Prioridade: Estágio e Jovem Aprendiz em SP, seguido de trainee/júnior · entram aqui só vagas ainda não enviadas com confirmação.</div>
+<table width="100%" cellpadding="0" cellspacing="0">{cards_novas}</table></td></tr>'''
+    sec_recorrentes = ""
+    if rec_ex:
+        cards_rec = "".join(card(i, v) for i, v in enumerate(rec_ex, 1))
+        sec_recorrentes = f'''<tr><td style="padding:16px 18px 0"><div style="font-size:15px;font-weight:700;color:#0f172a;
+border-bottom:2px solid #94a3b8;padding-bottom:6px;margin-bottom:4px">🔁 Ainda abertas (já enviadas antes)</div>
+<div style="font-size:12px;color:#64748b;margin-bottom:6px">Já entregues em envios anteriores e ainda abertas — separadas das novidades, sem etiqueta NOVA.</div>
+<table width="100%" cellpadding="0" cellspacing="0">{cards_rec}</table></td></tr>'''
 
     return f'''<!DOCTYPE html><html><body style="margin:0;background:#e2e8f0;
 font-family:Arial,Helvetica,sans-serif"><table width="100%" cellpadding="0"
@@ -758,11 +775,11 @@ background:#fff;border-radius:12px;overflow:hidden">
 <div style="font-size:12px;opacity:.85;margin-top:4px">{agora} | {total} vagas em SP | {len(est_ja)} estágio/aprendiz | {novas} novas</div>
 </td></tr>
 <tr><td style="padding:18px 18px 14px"><table cellpadding="0" cellspacing="0"><tr>
-{stat(total, "Vagas em SP")}{stat(len(est_ja), "Estágio/Aprendiz")}{stat(sum(v.get("score", 0) >= TOP_MIN for v in vagas), f"Top ({TOP_MIN}+)")}{stat(novas, "Novas")}
+{stat(total, "Vagas em SP")}{stat(len(est_ja), "Estágio/Aprendiz")}{stat(sum(v.get("score", 0) >= TOP_MIN for v in vagas), f"Top ({TOP_MIN}+)")}{stat(novas, "Novas p/ envio")}
 </tr></table></td></tr>
 {bloco_ia}
-{sec_est}
-{sec_outras}
+{sec_novas}
+{sec_recorrentes}
 <tr><td align="center" style="padding:20px"><a href="{REPO_URL}"
 style="background:#4f46e5;color:#ffffff;text-decoration:none;font-weight:700;
 padding:12px 24px;border-radius:8px;display:inline-block">Ver repositório do agente</a></td></tr>
@@ -1104,7 +1121,6 @@ def executar(args):
         return False
 
     OUT_FILE.write_text(json.dumps(vagas, ensure_ascii=False, indent=2), encoding="utf-8")
-    salva_hist(hist | {v["url"] for v in vagas})
 
     print(f"{len(vagas)} vagas | top: {sum(v['score'] >= TOP_MIN for v in vagas)}")
     for v in vagas[:5]:
@@ -1122,18 +1138,40 @@ def executar(args):
         print(f"Análise ({analise_ia['fonte']}): {analise_ia['analise_geral']}")
 
     html = monta_html(vagas, stats, analise_ia=analise_ia)
+    # Mesma seleção de monta_html (ordenada por prioridade Estágio/JA):
+    novas_ex, rec_ex = selecionar_vagas_email(vagas, top_n=12, recorrentes_n=6)
+    vagas_no_email = novas_ex + rec_ex
+    n_novas = sum(1 for v in vagas if v.get("nova"))
     est_count = sum(1 for v in vagas if (v.get("nivel_label") or nivel_info(v)[0]) in ("Estágio", "Jovem Aprendiz"))
-    assunto = f"Vagas TI em SP - {est_count} estágio/aprendiz - {datetime.now():%d/%m/%Y}"
+    assunto = f"Vagas TI em SP - {n_novas} novas desde ultimo envio ({est_count} estagio/aprendiz) - {datetime.now():%d/%m/%Y}"
     if args.dry_run:
         (BASE / "preview.html").write_text(html, encoding="utf-8")
-        print("preview.html gerado.")
+        print("preview.html gerado (dry-run: nada marcado como enviado).")
     elif args.email:
         try:
             envia_email(html, assunto)
         except Exception as e:
             logger.error(f"Falha ao enviar e-mail: {type(e).__name__}: {e}")
-            print(f"ERRO ao enviar e-mail: {type(e).__name__}: {e}")
+            print(f"ERRO ao enviar e-mail: {type(e).__name__}: {e} (nenhuma vaga marcada como enviada)")
             return False
+
+        # Só chega aqui com envio SMTP confirmado: agora sim marca enviada_em e atualiza histórico JSON.
+        urls_enviadas = [v.get("url") or v.get("link") or "" for v in vagas_no_email]
+        urls_enviadas = [u for u in urls_enviadas if u]
+        try:
+            import db as _db
+            n_marc = _db.marcar_enviadas(urls_enviadas, canal="smtp", vagas=vagas_no_email)
+            logger.info(f"Envio SMTP confirmado: {n_marc} URL(s) marcadas como enviadas no banco.")
+            print(f"Envio confirmado: {n_marc} vaga(s) do e-mail marcadas como enviadas.")
+        except Exception as e_db:
+            logger.error(f"Email enviado, mas falha ao gravar enviada_em no DB: {type(e_db).__name__}: {e_db}")
+            print(f"[AVISO] E-mail enviado, mas falhou ao gravar status no banco: {e_db}")
+        try:
+            urls_canon = {(u or "").split("#")[0].split("?")[0].rstrip("/") for u in (carrega_hist() | set(urls_enviadas))}
+            urls_canon.discard("")
+            salva_hist(urls_canon)
+        except Exception as e_h:
+            logger.warning(f"Falha ao atualizar historico_vagas.json após envio confirmado: {e_h}")
     if args.telegram:
         linhas = [f"Vagas TI: {len(vagas)} vagas ({sum(v['nova'] for v in vagas)} novas)"]
         linhas += [f"{v['score']} | {v['titulo']} | {', '.join(v.get('motivos', []))} | {v['url']}" for v in vagas[:5]]
