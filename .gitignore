@@ -24,6 +24,10 @@
 !score.py
 !validacao.py
 !db.py
+!extrator_vagas.py
+!extrator_store.py
+!extrator_cli.py
+!ui_extrator.py
 !migrar_para_sqlite.py
 !fontes/
 !fontes/**

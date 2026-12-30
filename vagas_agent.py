@@ -1179,6 +1179,47 @@ def executar(args):
     return True
 
 
+def extrair_de_texto_cli(caminho_texto: str, confirmar: bool = False, status: str = "candidatado", nota: str = "", url: str = "") -> int:
+    """Integração do Extrator de Vagas (melhoria #1) ao CLI principal, respeitando o Gate da spec.
+
+    - Sem `confirmar=True` (padrão / dry-preview): só extrai localmente por regras e imprime o JSON e
+      avisos — NÃO salva candidatura, NÃO grava histórico e NÃO envia e-mail nem chama Gemini.
+    - Com `confirmar=True` (usuário confirmou após revisar): chama `salvar_candidatura_confirmada`
+      (que aplica dedup por hash empresa+cargo+local, URL canônica e candidaturas existentes).
+    Retorna 0 em sucesso (ou duplicata já existente informada) e 2 em erro/entrada inválida.
+    """
+    p = Path(caminho_texto)
+    try:
+        texto = p.read_text(encoding="utf-8")
+    except OSError as e:
+        print(f"ERRO: não foi possível ler o arquivo '{caminho_texto}': {type(e).__name__}: {e}")
+        return 2
+    if not texto or not texto.strip():
+        print("ERRO: o arquivo de texto da vaga está vazio. Nada foi extraído nem salvo.")
+        return 2
+
+    from extrator_vagas import extrair_vaga, validar_extracao
+    dados = extrair_vaga(texto, url=url)
+    print(json.dumps(dados, ensure_ascii=False, indent=2))
+    for av in validar_extracao(dados):
+        print(f"[AVISO] {av}")
+
+    if not confirmar:
+        print("[GATE] Nada foi salvo. Revise o JSON acima; para gravar a candidatura, rode novamente com --confirmar-extracao.")
+        return 0
+
+    from extrator_store import salvar_candidatura_confirmada
+    res = salvar_candidatura_confirmada(dados, status=status, notas=nota)
+    if res.get("salvo"):
+        print(f"[OK] Candidatura salva (hash {str(res.get('hash', ''))[:12]}).")
+        return 0
+    if res.get("duplicada"):
+        print(f"[DEDUP] Candidatura já existente — nada duplicado: {res.get('motivo', '')}")
+        return 0
+    print(f"[ERRO] Nada foi salvo: {res.get('erro') or 'verifique empresa e cargo'}")
+    return 2
+
+
 def main():
     global DEBUG
     ap = argparse.ArgumentParser()
@@ -1189,6 +1230,10 @@ def main():
     ap.add_argument("--ia", action="store_true", help="usa Gemini para selecionar/justificar vagas (fallback regras)")
     ap.add_argument("--schedule", action="store_true", help="modo agendado (a cada 24h)")
     ap.add_argument("--candidatura", type=str, help="registrar candidatura")
+    ap.add_argument("--extrair-vaga", type=str, default="", dest="extrair_vaga",
+                    help="extrai vaga de arquivo de texto .txt/.md (prévia local; só salva com --confirmar-extracao)")
+    ap.add_argument("--confirmar-extracao", action="store_true", dest="confirmar_extracao",
+                    help="Gate: confirma e salva a candidatura extraída por --extrair-vaga")
     ap.add_argument("--status", type=str, default="candidatado", choices=list(APPLICATION_STATUSES))
     ap.add_argument("--nota", type=str, default="")
     ap.add_argument("--empresa", type=str, default="")
@@ -1204,6 +1249,14 @@ def main():
     args = ap.parse_args()
     DEBUG = args.debug
 
+    if args.extrair_vaga:
+        codigo = extrair_de_texto_cli(
+            args.extrair_vaga, confirmar=args.confirmar_extracao,
+            status=args.status, nota=args.nota, url=args.link,
+        )
+        if codigo:
+            sys.exit(codigo)
+        return
     if args.listar:
         return list_applications()
     if args.stats or args.analytics:

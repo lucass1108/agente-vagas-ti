@@ -638,6 +638,7 @@ with st.sidebar:
             "Buscar Vagas",
             "Meu Currículo",
             "Candidaturas",
+            "Extrator",
             "Prep Entrevista",
             "Currículo Personalizado",
             "Currículo IA",
@@ -991,6 +992,17 @@ elif page == "Candidaturas":
                     st.warning(f"{app['vaga']} - {days} dias sem resposta")
         except Exception as e:
             st.error(f"Erro ao carregar candidaturas: {e}")
+
+elif page == "Extrator":
+    if not st.session_state.admin_mode:
+        st.error("Acesso restrito. Va para 'Acesso Admin' e insira sua chave.")
+    else:
+        try:
+            from ui_extrator import renderizar_extrator
+            renderizar_extrator()
+        except Exception as e:
+            logger.error(f"Erro na página Extrator: {type(e).__name__}: {e}")
+            st.error(f"Erro ao abrir o Extrator de Vagas: {type(e).__name__}: {e}")
 
 elif page == "Prep Entrevista":
     if not st.session_state.admin_mode:
