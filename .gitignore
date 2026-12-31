@@ -28,6 +28,9 @@
 !extrator_store.py
 !extrator_cli.py
 !ui_extrator.py
+!localizacao_taboao.py
+!radar_candidaturas.py
+!ui_radar.py
 !migrar_para_sqlite.py
 !fontes/
 !fontes/**
@@ -58,7 +61,10 @@ historico_vagas.json
 config.local.py
 
 # Dados locais
+dados/
 dados_locais/
+Radar - Candidaturas.md
+radar_candidaturas_muse.json
 preview.html
 vagas.db
 *.log

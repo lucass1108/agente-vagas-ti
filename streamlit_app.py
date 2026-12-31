@@ -961,37 +961,12 @@ elif page == "Candidaturas":
     if not st.session_state.admin_mode:
         st.error("Acesso restrito. Va para 'Acesso Admin' e insira sua chave.")
     else:
-        st.title("Minhas Candidaturas")
         try:
-            from vagas_agent import load_applications, get_application_stats, APPLICATION_STATUSES, track_application, get_followup_reminders
-            apps = load_applications()
-            if not apps:
-                st.info("Nenhuma candidatura registrada ainda.")
-            else:
-                import pandas as pd
-                df = pd.DataFrame([{
-                    "Vaga": a["vaga"][:40],
-                    "Empresa": a.get("empresa", "N/A"),
-                    "Status": APPLICATION_STATUSES.get(a["status"], {}).get("label", a["status"]),
-                    "Data": a.get("data_candidatura", "N/A"),
-                    "Score": a.get("score", 0),
-                } for a in apps])
-                st.dataframe(df, use_container_width=True)
-
-            stats = get_application_stats()
-            st.subheader("Estatisticas")
-            col1, col2, col3 = st.columns(3)
-            col1.metric("Total", stats["total"])
-            col2.metric("Taxa de Resposta", f"{stats['taxa_resposta']}%")
-            col3.metric("Taxa de Entrevista", f"{stats['taxa_entrevista']}%")
-
-            reminders = get_followup_reminders()
-            if reminders:
-                st.subheader("Follow-ups Pendentes")
-                for app, days in reminders:
-                    st.warning(f"{app['vaga']} - {days} dias sem resposta")
+            from ui_radar import renderizar_radar
+            renderizar_radar()
         except Exception as e:
-            st.error(f"Erro ao carregar candidaturas: {e}")
+            logger.error(f"Erro na página Candidaturas (Radar): {type(e).__name__}: {e}")
+            st.error(f"Erro ao abrir o Radar de Candidaturas: {type(e).__name__}: {e}")
 
 elif page == "Extrator":
     if not st.session_state.admin_mode:

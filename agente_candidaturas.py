@@ -14,8 +14,16 @@ def main():
     ap.add_argument("--status", type=str, default="candidatado", choices=list(APPLICATION_STATUSES.keys()))
     ap.add_argument("--nota", type=str, default="", help="Notas")
     ap.add_argument("--empresa", type=str, default="", help="Empresa")
-    ap.add_argument("--link", type=str, default="", help="Link da vaga")
+    ap.add_argument("--link", type=str, default="", help="Link da vaga (identidade por URL canônica)")
+    ap.add_argument("--id-candidatura", type=str, default="", dest="id_candidatura",
+                    help="ID estável da candidatura (identificação por ID)")
     ap.add_argument("--score", type=int, default=0, help="Score")
+    ap.add_argument("--prazo", type=str, default="", help="Prazo da etapa/teste (YYYY-MM-DD ou DD/MM/AAAA)")
+    ap.add_argument("--etapa", type=str, default="", help="Etapa do funil (inscricao, triagem, teste, entrevista, dinamica, proposta, admissional, contratado)")
+    ap.add_argument("--data-entrevista", type=str, default="", dest="data_entrevista", help="Data/hora da entrevista")
+    ap.add_argument("--retorno", type=str, default="", help="Último retorno recebido da empresa")
+    ap.add_argument("--proximo-passo", type=str, default="", dest="proximo_passo", help="Próximo passo planejado")
+    ap.add_argument("--local", type=str, default="", help="Cidade/local da vaga (para faixa de distância)")
     args = ap.parse_args()
 
     print("=" * 50)
@@ -24,7 +32,10 @@ def main():
 
     if args.registrar:
         track_application(title=args.registrar, status=args.status, notes=args.nota,
-                          link=args.link, score=args.score, empresa=args.empresa)
+                          link=args.link, score=args.score, empresa=args.empresa,
+                          proximo_passo=args.proximo_passo, app_id=args.id_candidatura,
+                          prazo=args.prazo, data_entrevista=args.data_entrevista,
+                          etapa=args.etapa, retorno=args.retorno, local=args.local)
     elif args.followup:
         reminders = get_followup_reminders()
         if not reminders:

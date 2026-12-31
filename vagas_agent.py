@@ -11,7 +11,7 @@ logging.basicConfig(
 )
 logger = logging.getLogger("agente_vagas")
 
-import os, sys, json, re, time, base64, smtplib, argparse, urllib.parse, urllib.request
+import os, sys, json, re, time, base64, smtplib, argparse, hashlib, urllib.parse, urllib.request
 from datetime import datetime, timezone
 
 FONTES_COM_FALHA = []
@@ -302,6 +302,16 @@ def nivel_info(v):
 
 
 def modalidade_info(v):
+    # Campo explícito "modalidade" tem prioridade (aceita PT-BR e EN, com ou sem acento)
+    mod_raw = v.get("modalidade")
+    if mod_raw is not None and str(mod_raw).strip():
+        m = norm(str(mod_raw))
+        if "hibrid" in m or "hybrid" in m:
+            return "Híbrido"
+        if "remot" in m or "home office" in m or "home-office" in m:
+            return "Remoto"
+        if "presencial" in m or "on-site" in m or "onsite" in m or "on site" in m:
+            return "Presencial"
     tipo_w = str(v.get("workplaceType", "")).lower()
     texto = norm(f"{v.get('titulo') or v.get('title') or ''} {(v.get('descricao') or v.get('description') or '')[:300]}")
     if v.get("remoto") or "remote" in tipo_w or re.search(r"\bremoto\b|home office", texto):
@@ -563,11 +573,22 @@ def calcula_score(v):
     v["modalidade"] = modal
     if not sp_ok:
         score -= 25; motivos.append("fora da região")
-    elif modal == "Remoto" or v.get("remoto"):
-        score += 12; motivos.append("remoto (SP)")
     else:
-        local_txt = (v.get("cidade") or "São Paulo/SP").split(",")[0].strip()
-        score += 15; motivos.append(f"SP: {local_txt}" + (f" ({modal.lower()})" if modal == "Híbrido" else ""))
+        # Proximidade de Taboão da Serra e custo de presencial diário longe (localizacao_taboao.py).
+        # Modalidade não informada recebe ajuste leve/neutro (Campinas sem modalidade continua elegível).
+        try:
+            from localizacao_taboao import avaliar_local
+            loc = avaliar_local({**v, "modalidade": modal})
+            score += int(loc.get("ajuste", 0))
+            if loc.get("motivo"):
+                motivos.append(str(loc["motivo"]))
+            v["distancia"] = loc.get("faixa_distancia", "")
+        except Exception as e_loc:
+            logger.warning(f"Ajuste Taboão indisponível: {type(e_loc).__name__}: {e_loc}")
+            if modal == "Remoto" or v.get("remoto"):
+                score += 13; motivos.append("remoto (SP)")
+            else:
+                score += 9; motivos.append("SP (localização)")
 
     d = dias_desde(v.get("data", ""))
     if d is not None and 0 <= d <= 7:
@@ -683,7 +704,7 @@ def selecionar_vagas_email(vagas, top_n=12, recorrentes_n=6):
     return novas, recorrentes
 
 
-def monta_html(vagas, stats=None, top_n=12, analise_ia=None, recorrentes_n=6):
+def monta_html(vagas, stats=None, top_n=12, analise_ia=None, recorrentes_n=6, radar=None):
     agora = datetime.now().strftime("%d/%m/%Y %H:%M")
     total = len(vagas)
     est_ja = [v for v in vagas if v.get("nivel_label") in ("Estágio", "Jovem Aprendiz") or nivel_info(v)[1] in (0, 1)]
@@ -764,6 +785,29 @@ border-bottom:2px solid #94a3b8;padding-bottom:6px;margin-bottom:4px">🔁 Ainda
 <div style="font-size:12px;color:#64748b;margin-bottom:6px">Já entregues em envios anteriores e ainda abertas — separadas das novidades, sem etiqueta NOVA.</div>
 <table width="100%" cellpadding="0" cellspacing="0">{cards_rec}</table></td></tr>'''
 
+    bloco_radar = ""
+    if radar is not None:
+        try:
+            from radar_candidaturas import renderizar_html_radar, resumo_funil, carregar_apps
+            if isinstance(radar, dict):
+                alertas_r = radar.get("alertas") or []
+                resumo_r = radar.get("resumo")
+                if resumo_r is None and ("por_status" in radar or "ativas" in radar):
+                    resumo_r = radar
+            elif isinstance(radar, list):
+                alertas_r, resumo_r = radar, None
+            else:
+                alertas_r, resumo_r = [], None
+            if resumo_r is None:
+                try:
+                    resumo_r = resumo_funil(carregar_apps(_CAND_FILE))
+                except Exception:
+                    resumo_r = None
+            bloco_radar = renderizar_html_radar(list(alertas_r or []), resumo=resumo_r)
+        except Exception as e_radar_html:
+            logger.warning(f"Bloco radar não incluído no HTML: {type(e_radar_html).__name__}: {e_radar_html}")
+            bloco_radar = ""
+
     return f'''<!DOCTYPE html><html><body style="margin:0;background:#e2e8f0;
 font-family:Arial,Helvetica,sans-serif"><table width="100%" cellpadding="0"
 cellspacing="0"><tr><td align="center" style="padding:16px">
@@ -780,6 +824,7 @@ background:#fff;border-radius:12px;overflow:hidden">
 {bloco_ia}
 {sec_novas}
 {sec_recorrentes}
+{bloco_radar}
 <tr><td align="center" style="padding:20px"><a href="{REPO_URL}"
 style="background:#4f46e5;color:#ffffff;text-decoration:none;font-weight:700;
 padding:12px 24px;border-radius:8px;display:inline-block">Ver repositório do agente</a></td></tr>
@@ -854,7 +899,9 @@ APPLICATION_STATUSES = {
     "nao_candidatado": {"label": "Não candidatado", "icon": "⬜"},
     "candidatado": {"label": "Candidatado", "icon": "🟦"},
     "em_analise": {"label": "Em análise", "icon": "🟨"},
+    "teste": {"label": "Teste / Avaliação", "icon": "📝"},
     "entrevista": {"label": "Entrevista", "icon": "🟩"},
+    "proposta": {"label": "Proposta / Oferta", "icon": "💼"},
     "rejeitado": {"label": "Não selecionado", "icon": "🔴"},
     "aprovado": {"label": "Aprovado!", "icon": "🟢"},
 }
@@ -863,14 +910,31 @@ APPLICATION_STATUSES = {
 def load_applications():
     if _CAND_FILE.exists():
         try:
-            return json.loads(_CAND_FILE.read_text(encoding="utf-8")).get("candidaturas", [])
+            dados = json.loads(_CAND_FILE.read_text(encoding="utf-8"))
+            if isinstance(dados, dict):
+                lista = dados.get("candidaturas", [])
+                return list(lista) if isinstance(lista, list) else []
+            return []
         except Exception:
             return []
     return []
 
 
 def save_applications(apps):
-    _CAND_FILE.write_text(json.dumps({"candidaturas": apps}, ensure_ascii=False, indent=2), encoding="utf-8")
+    """Grava candidaturas.json atomicamente, preservando chaves de topo e sem corromper em queda."""
+    base = {}
+    if _CAND_FILE.exists():
+        try:
+            raw = json.loads(_CAND_FILE.read_text(encoding="utf-8"))
+            if isinstance(raw, dict):
+                base = dict(raw)
+        except Exception:
+            pass
+    base["candidaturas"] = list(apps or [])
+    tmp = _CAND_FILE.with_name(_CAND_FILE.name + ".tmp")
+    tmp.parent.mkdir(parents=True, exist_ok=True)
+    tmp.write_text(json.dumps(base, ensure_ascii=False, indent=2), encoding="utf-8")
+    os.replace(tmp, _CAND_FILE)
 
 
 def find_application(title):
@@ -881,26 +945,181 @@ def find_application(title):
     return None
 
 
-def track_application(title, status="candidatado", notes="", link="", score=0, empresa="", proximo_passo=""):
+def _canon_link(url):
+    s = str(url or "").strip()
+    if not s.lower().startswith(("http://", "https://")):
+        return ""
+    try:
+        import db as _db
+        return _db.url_canonica(s)
+    except Exception:
+        return s.split("#")[0].split("?")[0].rstrip("/")
+
+
+def _faixa_distancia_local(local_txt):
+    try:
+        from localizacao_taboao import avaliar_local
+        return str(avaliar_local({"cidade": local_txt}).get("faixa_distancia") or "")
+    except Exception:
+        return ""
+
+
+def _hist_append_local(item, tipo, texto, agora_iso):
+    hist = item.get("historico")
+    hist = [dict(x) for x in hist if isinstance(x, dict)] if isinstance(hist, list) else []
+    hist.append({"data": agora_iso, "tipo": str(tipo), "texto": str(texto or "")[:220]})
+    item["historico"] = hist[-20:]
+
+
+def track_application(title, status="candidatado", notes="", link="", score=0, empresa="", proximo_passo="",
+                      app_id="", prazo="", data_entrevista="", etapa="", retorno="", origem="",
+                      local="", distancia=""):
+    """Registra/atualiza candidatura identificando por **ID (`app_id`) ou URL canônica (`link`)**.
+
+    Correção do bug apontado pelo Lucas (31/12/2026 07:20): NÃO identificar só por título.
+    - Com `link` informado: casa por URL canônica (ignora UTM/fragmento) ou `app_id` se também dado.
+      Se nenhuma URL/ID existente casar, cria NOVA candidatura — dois títulos iguais com links
+      diferentes (ou uma com link e outra sem) NUNCA são fundidos num só registro.
+    - Sem `link` e sem `app_id` (ex.: Telegram/manual antigo): casa por título+empresa normalizados
+      exatos (fallback legado de substring apenas entre itens SEM link específico).
+    - Campos opcionais novos: `prazo`, `data_entrevista`, `etapa`, `retorno` (→ `ultimo_retorno`),
+      `origem`, `local`, `distancia` (derivada de `localizacao_taboao` quando `local` for dado).
+    - Gravação atômica, `historico` (máx. 20 eventos) e `id` estável compatível com o radar.
+    """
+    if status not in APPLICATION_STATUSES:
+        raise ValueError(f"Status inválido: {status}")
     apps = load_applications()
-    existing = next((a for a in apps if title.lower().strip() in a["vaga"].lower()
-                     or a["vaga"].lower() in title.lower().strip()), None)
-    if existing:
-        existing["status"] = status
-        existing["notas"] = notes or existing.get("notas", "")
-        existing["data_atualizacao"] = datetime.now().isoformat()
-        if link: existing["link"] = link
-        if empresa: existing["empresa"] = empresa
-        if proximo_passo: existing["proximo_passo"] = proximo_passo
-        print(f"[OK] Atualizada: {title} → {APPLICATION_STATUSES[status]['label']}")
+    ident_id = str(app_id or "").strip()
+    titulo_limpo = str(title or "").strip()
+    u_canon = _canon_link(link)
+    link_final = u_canon or str(link or "").strip()
+    agora = datetime.now().isoformat(timespec="seconds")
+    hoje_iso = datetime.now().strftime("%Y-%m-%d")
+
+    rc = None
+    try:
+        import radar_candidaturas as rc
+    except Exception:
+        rc = None
+
+    # 1) Localiza por ID ou URL canônica (prioridade máxima, nunca por título quando há link)
+    idx = None
+    if ident_id:
+        for i, a in enumerate(apps):
+            if isinstance(a, dict) and str(a.get("id") or "").strip() == ident_id:
+                idx = i
+                break
+    if idx is None and u_canon:
+        for i, a in enumerate(apps):
+            if isinstance(a, dict) and _canon_link(a.get("link")) == u_canon:
+                idx = i
+                break
+
+    # 2) Fallback SEM link/ID: título+empresa exatos normalizados (evita colisão de títulos iguais com link)
+    if idx is None and not u_canon and not ident_id:
+        t_norm = norm(titulo_limpo)
+        e_norm = norm(empresa)
+        for i, a in enumerate(apps):
+            if not isinstance(a, dict):
+                continue
+            if norm(a.get("vaga")) == t_norm and (not e_norm or norm(a.get("empresa")) in ("", "n/a", e_norm)):
+                idx = i
+                break
+        if idx is None and not e_norm:
+            # legado substring apenas onde não há URL identificadora
+            for i, a in enumerate(apps):
+                if not isinstance(a, dict) or _canon_link(a.get("link")):
+                    continue
+                av = str(a.get("vaga") or "").lower()
+                if titulo_limpo.lower() in av or av in titulo_limpo.lower():
+                    idx = i
+                    break
+
+    dist_final = distancia or (_faixa_distancia_local(local) if local else "")
+
+    if idx is not None and isinstance(apps[idx], dict):
+        item = dict(apps[idx])
+        antes = dict(item)
+        item["status"] = status
+        if notes:
+            item["notas"] = notes
+        else:
+            item.setdefault("notas", "")
+        item["data_atualizacao"] = agora
+        if link_final:
+            item["link"] = link_final
+        if empresa:
+            item["empresa"] = empresa
+        if proximo_passo:
+            item["proximo_passo"] = proximo_passo
+        if score:
+            item["score"] = score
+        if etapa:
+            item["etapa"] = rc.normalizar_etapa(etapa) if rc else str(etapa)
+        elif status != str(antes.get("status") or ""):
+            if rc:
+                item["etapa"] = rc.STATUS_PARA_ETAPA.get(status, item.get("etapa", ""))
+        if prazo:
+            item["prazo"] = rc.normalizar_data_iso(prazo) if rc else str(prazo).strip()
+        if data_entrevista:
+            item["data_entrevista"] = rc._normalizar_data_hora(data_entrevista) if rc else str(data_entrevista).strip()
+        if retorno:
+            item["ultimo_retorno"] = str(retorno).strip()[:300]
+        if origem:
+            item["origem"] = origem
+        if local:
+            item["local"] = local
+        if dist_final:
+            item["distancia"] = dist_final
+        if not str(item.get("id") or "").strip():
+            if ident_id:
+                item["id"] = ident_id
+            elif rc:
+                item["id"] = rc._id_estavel(rc.chave_candidatura(item))
+            else:
+                item["id"] = "app-" + hashlib.sha256((link_final or f"{titulo_limpo}|{item.get('empresa','')}").encode("utf-8")).hexdigest()[:10]
+        mudou_status = str(antes.get("status") or "") != str(item.get("status") or "")
+        _hist_append_local(
+            item, "track_application",
+            (f"status: {antes.get('status')} -> {item['status']}" if mudou_status else "dados atualizados via track_application"),
+            agora,
+        )
+        apps[idx] = item
+        acao_lbl = "Atualizada"
     else:
-        apps.append({"vaga": title, "empresa": empresa or "N/A", "link": link or "",
-                     "score": score, "status": status,
-                     "data_candidatura": datetime.now().strftime("%Y-%m-%d"),
-                     "data_atualizacao": datetime.now().isoformat(),
-                     "notas": notes or "", "proximo_passo": proximo_passo or ""})
-        print(f"[OK] Registrada: {title} → {APPLICATION_STATUSES[status]['label']}")
+        raw = {
+            "vaga": titulo_limpo, "empresa": empresa or "N/A", "link": link_final,
+            "status": status, "score": score or 0, "notas": notes or "",
+            "proximo_passo": proximo_passo or "", "prazo": prazo or "",
+            "data_entrevista": data_entrevista or "", "etapa": etapa or "",
+            "ultimo_retorno": retorno or "", "origem": origem or "manual",
+            "data_candidatura": hoje_iso,
+        }
+        if local:
+            raw["local"] = local
+        if dist_final:
+            raw["distancia"] = dist_final
+        if rc:
+            item = rc._normalizar_item_base(raw, hoje=hoje_iso, para_novo=True)
+        else:
+            item = dict(raw)
+            item.setdefault("etapa", "inscricao")
+        item["data_candidatura"] = item.get("data_candidatura") or hoje_iso
+        item["data_atualizacao"] = agora
+        if ident_id:
+            item["id"] = ident_id
+        elif rc:
+            item["id"] = rc._id_estavel(rc.chave_candidatura(item))
+        else:
+            item["id"] = "app-" + hashlib.sha256((link_final or f"{titulo_limpo}|{item.get('empresa','')}").encode("utf-8")).hexdigest()[:10]
+        item["historico"] = []
+        _hist_append_local(item, "criacao", f"Candidatura registrada ({item.get('status')})", agora)
+        apps.append(item)
+        acao_lbl = "Registrada"
+
     save_applications(apps)
+    print(f"[OK] {acao_lbl}: {titulo_limpo} → {APPLICATION_STATUSES[status]['label']}")
+    return item
 
 
 def get_application_stats():
@@ -912,7 +1131,7 @@ def get_application_stats():
             stats[st] += 1
     total = len(apps)
     stats["total"] = total
-    resp = sum(stats[s] for s in ["em_analise", "entrevista", "rejeitado", "aprovado"])
+    resp = sum(stats[s] for s in ["em_analise", "teste", "entrevista", "proposta", "rejeitado", "aprovado"])
     stats["taxa_resposta"] = round(resp / total * 100, 1) if total else 0
     stats["taxa_entrevista"] = round((stats["entrevista"] + stats["aprovado"]) / total * 100, 1) if total else 0
     return stats
@@ -1137,7 +1356,26 @@ def executar(args):
         analise_ia = analisar_com_ia(vagas, usar_gemini=getattr(args, "ia", False))
         print(f"Análise ({analise_ia['fonte']}): {analise_ia['analise_geral']}")
 
-    html = monta_html(vagas, stats, analise_ia=analise_ia)
+    # Radar de candidaturas best-effort (sem enviar e-mail extra: vai embutido na seção do e-mail)
+    radar_info = None
+    try:
+        import radar_candidaturas as _rc
+        r_rad = _rc.executar_ciclo(
+            apps_path=_CAND_FILE,
+            estado_path=Path(_VAULT) / "dados" / "radar_estado.json",
+            nota_path=Path(_VAULT) / "Radar - Candidaturas.md",
+            usar_imap=bool(getattr(args, "radar_imap", False)),
+            enviar_alertas=False,
+        )
+        if r_rad.get("ok"):
+            radar_info = {
+                "alertas": r_rad.get("alertas") or [],
+                "resumo": _rc.resumo_funil(_rc.carregar_apps(_CAND_FILE), meta_gupy=r_rad.get("meta_gupy") or 17),
+            }
+    except Exception as e_rad:
+        logger.warning(f"Radar de candidaturas indisponível nesta execução: {type(e_rad).__name__}: {e_rad}")
+
+    html = monta_html(vagas, stats, analise_ia=analise_ia, radar=radar_info)
     # Mesma seleção de monta_html (ordenada por prioridade Estágio/JA):
     novas_ex, rec_ex = selecionar_vagas_email(vagas, top_n=12, recorrentes_n=6)
     vagas_no_email = novas_ex + rec_ex
@@ -1220,7 +1458,39 @@ def extrair_de_texto_cli(caminho_texto: str, confirmar: bool = False, status: st
     return 2
 
 
-def main():
+def _enviador_alertas_radar(assunto, texto, html_corpo=None):
+    """Envia alertas novos via e-mail SMTP confirmado (reusa `envia_email`; lança erro se falhar).
+
+    `executar_ciclo` só grava `alertas_emitidos` quando esta função retorna sem exceção e != False.
+    """
+    corpo_html = (f'<!DOCTYPE html><html><body style="font-family:Arial,sans-serif">'
+                  f'{html_corpo or escape(texto or "")}</body></html>')
+    envia_email(corpo_html, assunto)
+    if os.getenv("TELEGRAM_BOT_TOKEN") and os.getenv("TELEGRAM_CHAT_ID"):
+        try:
+            send_telegram(f"{assunto}\n\n{texto or ''}"[:3800])
+        except Exception:
+            pass
+    return True
+
+
+def _executar_radar_cli(usar_imap=False, enviar_alertas=False):
+    """Roda ciclo do radar nos caminhos atuais (`_CAND_FILE`/`_VAULT`, lidos em tempo de chamada)."""
+    import radar_candidaturas as rc
+    r = rc.executar_ciclo(
+        apps_path=_CAND_FILE,
+        estado_path=Path(_VAULT) / "dados" / "radar_estado.json",
+        nota_path=Path(_VAULT) / "Radar - Candidaturas.md",
+        usar_imap=bool(usar_imap),
+        enviar_alertas=bool(enviar_alertas),
+        enviador_alertas=_enviador_alertas_radar if enviar_alertas else None,
+    )
+    apps = rc.carregar_apps(_CAND_FILE)
+    resumo = rc.resumo_funil(apps, meta_gupy=r.get("meta_gupy") or 17)
+    return r, resumo, apps
+
+
+def main(argv=None):
     global DEBUG
     ap = argparse.ArgumentParser()
     ap.add_argument("--email", action="store_true", help="busca e envia email")
@@ -1234,25 +1504,42 @@ def main():
                     help="extrai vaga de arquivo de texto .txt/.md (prévia local; só salva com --confirmar-extracao)")
     ap.add_argument("--confirmar-extracao", action="store_true", dest="confirmar_extracao",
                     help="Gate: confirma e salva a candidatura extraída por --extrair-vaga")
-    ap.add_argument("--status", type=str, default="candidatado", choices=list(APPLICATION_STATUSES))
+    ap.add_argument("--status", type=str, default=None, choices=list(APPLICATION_STATUSES),
+                    help="status do funil (padrão para nova candidatura: candidatado)")
     ap.add_argument("--nota", type=str, default="")
     ap.add_argument("--empresa", type=str, default="")
     ap.add_argument("--link", type=str, default="")
     ap.add_argument("--score", type=int, default=0)
     ap.add_argument("--proximo-passo", type=str, default="", dest="proximo_passo")
+    ap.add_argument("--id-candidatura", type=str, default="", dest="id_candidatura",
+                    help="ID estável da candidatura (identificação por ID em vez de título)")
+    ap.add_argument("--atualizar-candidatura", type=str, default="", dest="atualizar_candidatura",
+                    help="atualiza manualmente candidatura existente por ID ou chave (aceita --status/--etapa/--prazo/--retorno)")
+    ap.add_argument("--prazo", type=str, default="", help="prazo da etapa/teste (YYYY-MM-DD ou DD/MM/YYYY)")
+    ap.add_argument("--data-entrevista", type=str, default="", dest="data_entrevista",
+                    help="data/hora da entrevista (YYYY-MM-DD ou DD/MM/YYYY)")
+    ap.add_argument("--etapa", type=str, default="", help="etapa do funil (inscricao, triagem, teste, entrevista, dinamica, proposta, admissional, contratado, reprovado)")
+    ap.add_argument("--retorno", type=str, default="", help="último retorno recebido da empresa/plataforma")
+    ap.add_argument("--local", type=str, default="", help="cidade/local da vaga (para faixa de distância)")
+    ap.add_argument("--distancia", type=str, default="", help="faixa de distância explícita (perto, media, longe, remoto)")
+    ap.add_argument("--radar", action="store_true", help="roda ciclo do radar de candidaturas e mostra resumo (sem buscar vagas)")
+    ap.add_argument("--radar-imap", action="store_true", dest="radar_imap",
+                    help="permite leitura IMAP do Gmail em modo somente leitura (pula sem EMAIL_PASSWORD)")
+    ap.add_argument("--enviar-alertas", action="store_true", dest="enviar_alertas",
+                    help="envia consolidado apenas de alertas novos (marca emitidos só após SMTP confirmado)")
     ap.add_argument("--listar", action="store_true")
     ap.add_argument("--stats", action="store_true")
     ap.add_argument("--entrevista", type=str)
     ap.add_argument("--curriculo", type=str)
     ap.add_argument("--dashboard", action="store_true")
     ap.add_argument("--analytics", action="store_true")
-    args = ap.parse_args()
+    args = ap.parse_args(argv)
     DEBUG = args.debug
 
     if args.extrair_vaga:
         codigo = extrair_de_texto_cli(
             args.extrair_vaga, confirmar=args.confirmar_extracao,
-            status=args.status, nota=args.nota, url=args.link,
+            status=args.status or "candidatado", nota=args.nota, url=args.link,
         )
         if codigo:
             sys.exit(codigo)
@@ -1267,9 +1554,55 @@ def main():
         generate_tailored_resume(args.curriculo); return
     if args.dashboard:
         generate_dashboard(); return
+
+    ident_atualizar = args.atualizar_candidatura or (args.id_candidatura if not args.candidatura else "")
+    if ident_atualizar:
+        import radar_candidaturas as rc
+        item = rc.atualizar_candidatura_manual(
+            ident_atualizar,
+            status=args.status,
+            etapa=args.etapa or None,
+            prazo=args.prazo if args.prazo != "" else None,
+            data_entrevista=args.data_entrevista if args.data_entrevista != "" else None,
+            ultimo_retorno=args.retorno if args.retorno != "" else None,
+            proximo_passo=args.proximo_passo or None,
+            notas=args.nota if args.nota != "" else None,
+            apps_path=_CAND_FILE,
+            permitir_regressao=True,
+        )
+        if item is None:
+            print(f"Candidatura não encontrada para ID/chave: {ident_atualizar}")
+            sys.exit(2)
+        print(f"[OK] Atualizada manualmente: {item.get('empresa')} | {item.get('vaga')} | {item.get('status')} | etapa={item.get('etapa')} | prazo={item.get('prazo')}")
+        try:
+            _executar_radar_cli(usar_imap=False, enviar_alertas=False)
+        except Exception as e_nota:
+            logger.warning(f"Nota do radar não regenerada após atualização manual: {e_nota}")
+        return
+
+    if args.radar or args.enviar_alertas:
+        r, resumo, _ = _executar_radar_cli(usar_imap=args.radar_imap, enviar_alertas=args.enviar_alertas)
+        if not r.get("ok"):
+            print(f"[ERRO] Ciclo do radar falhou: {r.get('erro', 'erro desconhecido')}")
+            sys.exit(1)
+        print(f"Radar de candidaturas: {resumo['total']} total | ativas {resumo['ativas']} | Gupy {resumo['gupy_identificadas']}/{resumo['meta_gupy']}")
+        claro = resumo.get("claro") or {}
+        if claro:
+            print(f"Claro 2027: status={claro.get('status')} etapa={claro.get('etapa')} prazo={claro.get('prazo')}")
+        print(f"Por status: {resumo.get('por_status')}")
+        print(f"Alertas ativos: {len(r.get('alertas') or [])} | enviados externamente agora: {bool(r.get('enviado_externo'))}")
+        imap_info = r.get("imap") or {}
+        if args.radar_imap and not imap_info.get("imap_usado"):
+            print(f"IMAP não usado: {imap_info.get('motivo') or imap_info.get('erro') or 'sem mensagens novas'}")
+        print(f"Nota Markdown: {r.get('nota_path')}")
+        return
+
     if args.candidatura:
-        track_application(args.candidatura, args.status, args.nota, args.link,
-                          args.score, args.empresa, args.proximo_passo)
+        track_application(args.candidatura, args.status or "candidatado", args.nota, args.link,
+                          args.score, args.empresa, args.proximo_passo,
+                          app_id=args.id_candidatura, prazo=args.prazo,
+                          data_entrevista=args.data_entrevista, etapa=args.etapa,
+                          retorno=args.retorno, local=args.local, distancia=args.distancia)
         return
 
     ok = executar(args)
