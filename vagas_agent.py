@@ -42,9 +42,7 @@ ADZUNA_KEY = os.getenv("ADZUNA_APP_KEY", "")
 
 FONTES_DESATIVADAS = []
 
-_LOCAL = Path(r"C:\Users\Pichau\Downloads\Nova pasta\Estudos TI")
-_VAULT = Path(os.environ.get("VAULT_PATH") or (_LOCAL if _LOCAL.exists() else BASE / "dados_locais"))
-_VAULT.mkdir(parents=True, exist_ok=True)
+_VAULT = Path(os.environ.get("VAULT_PATH") or BASE)
 _CAND_FILE = _VAULT / "candidaturas.json"
 
 DEBUG = False
@@ -908,33 +906,21 @@ APPLICATION_STATUSES = {
 
 
 def load_applications():
-    if _CAND_FILE.exists():
-        try:
-            dados = json.loads(_CAND_FILE.read_text(encoding="utf-8"))
-            if isinstance(dados, dict):
-                lista = dados.get("candidaturas", [])
-                return list(lista) if isinstance(lista, list) else []
-            return []
-        except Exception:
-            return []
-    return []
+    """Lê o funil pelo adaptador único SQLite (`funil_store`), importando JSON legado apenas 1x."""
+    import funil_store
+
+    try:
+        return funil_store.listar(apps_path=_CAND_FILE)
+    except Exception as e:
+        logger.warning(f"Falha ao ler funil no SQLite: {type(e).__name__}: {e}")
+        return []
 
 
 def save_applications(apps):
-    """Grava candidaturas.json atomicamente, preservando chaves de topo e sem corromper em queda."""
-    base = {}
-    if _CAND_FILE.exists():
-        try:
-            raw = json.loads(_CAND_FILE.read_text(encoding="utf-8"))
-            if isinstance(raw, dict):
-                base = dict(raw)
-        except Exception:
-            pass
-    base["candidaturas"] = list(apps or [])
-    tmp = _CAND_FILE.with_name(_CAND_FILE.name + ".tmp")
-    tmp.parent.mkdir(parents=True, exist_ok=True)
-    tmp.write_text(json.dumps(base, ensure_ascii=False, indent=2), encoding="utf-8")
-    os.replace(tmp, _CAND_FILE)
+    """Grava o funil exclusivamente no SQLite (`funil_store`), sem dual-write em `candidaturas.json`."""
+    import funil_store
+
+    funil_store.salvar_todos(list(apps or []), apps_path=_CAND_FILE)
 
 
 def find_application(title):
@@ -984,7 +970,8 @@ def track_application(title, status="candidatado", notes="", link="", score=0, e
       exatos (fallback legado de substring apenas entre itens SEM link específico).
     - Campos opcionais novos: `prazo`, `data_entrevista`, `etapa`, `retorno` (→ `ultimo_retorno`),
       `origem`, `local`, `distancia` (derivada de `localizacao_taboao` quando `local` for dado).
-    - Gravação atômica, `historico` (máx. 20 eventos) e `id` estável compatível com o radar.
+    - Persistência única no SQLite privado via `funil_store` (sem dual-write em JSON),
+      `historico` (máx. 20 eventos no item + histórico completo em `candidatura_eventos`) e `id` estável.
     """
     if status not in APPLICATION_STATUSES:
         raise ValueError(f"Status inválido: {status}")
@@ -1354,6 +1341,7 @@ def executar(args):
         print(f"  {v['score']:>3} | {v['titulo']} | {v['empresa']} | {v['cidade']} | até {fmt_prazo(v.get('prazo', '')) or '-'}")
 
     if not EM_ACTIONS:
+        _VAULT.mkdir(parents=True, exist_ok=True)
         note = _VAULT / "Vagas TI - Lucas.md"
         note.write_text(gera_nota_obsidian(vagas), encoding="utf-8")
         print(f"Nota salva em: {note}")
@@ -1364,24 +1352,28 @@ def executar(args):
         analise_ia = analisar_com_ia(vagas, usar_gemini=getattr(args, "ia", False))
         print(f"Análise ({analise_ia['fonte']}): {analise_ia['analise_geral']}")
 
-    # Radar de candidaturas best-effort (sem enviar e-mail extra: vai embutido na seção do e-mail)
+    # Radar pessoal só é embutido em execuções locais: no GitHub Actions (checkout público,
+    # sem o banco privado do funil) nunca lemos nem criamos funil pessoal.
     radar_info = None
-    try:
-        import radar_candidaturas as _rc
-        r_rad = _rc.executar_ciclo(
-            apps_path=_CAND_FILE,
-            estado_path=Path(_VAULT) / "dados" / "radar_estado.json",
-            nota_path=Path(_VAULT) / "Radar - Candidaturas.md",
-            usar_imap=bool(getattr(args, "radar_imap", False)),
-            enviar_alertas=False,
-        )
-        if r_rad.get("ok"):
-            radar_info = {
-                "alertas": r_rad.get("alertas") or [],
-                "resumo": _rc.resumo_funil(_rc.carregar_apps(_CAND_FILE), meta_gupy=r_rad.get("meta_gupy") or 17),
-            }
-    except Exception as e_rad:
-        logger.warning(f"Radar de candidaturas indisponível nesta execução: {type(e_rad).__name__}: {e_rad}")
+    if not EM_ACTIONS:
+        try:
+            import radar_candidaturas as _rc
+            r_rad = _rc.executar_ciclo(
+                apps_path=_CAND_FILE,
+                estado_path=Path(_VAULT) / "dados" / "radar_estado.json",
+                nota_path=Path(_VAULT) / "Radar - Candidaturas.md",
+                usar_imap=bool(getattr(args, "radar_imap", False)),
+                enviar_alertas=False,
+            )
+            if r_rad.get("ok"):
+                radar_info = {
+                    "alertas": r_rad.get("alertas") or [],
+                    "resumo": _rc.resumo_funil(_rc.carregar_apps(_CAND_FILE), meta_gupy=r_rad.get("meta_gupy") or 17),
+                }
+        except Exception as e_rad:
+            logger.warning(f"Radar de candidaturas indisponível nesta execução: {type(e_rad).__name__}: {e_rad}")
+    else:
+        print("E-mail do GitHub Actions sem funil pessoal (funil privado fica somente local).")
 
     html = monta_html(vagas, stats, analise_ia=analise_ia, radar=radar_info)
     # Mesma seleção de monta_html (ordenada por prioridade Estágio/JA):

@@ -342,7 +342,9 @@ def test_cli_confirmar_grava_e_segunda_chamada_avisa_duplicada(cli_isolado, caps
     assert rc2 == 0 and "[DUPLICADA]" in out2
     assert len(vagas_agent.load_applications()) == 1
     assert len(extrator_store.listar_historico()) == 1
-    assert (tmp_path / "candidaturas.json").exists()
+    import funil_store
+    assert funil_store.caminho_db(tmp_path / "candidaturas.json").exists()
+    assert not (tmp_path / "candidaturas.json").exists(), "funil grava só no SQLite, sem JSON paralelo"
     assert (tmp_path / "extrator_historico.json").exists()
 
 

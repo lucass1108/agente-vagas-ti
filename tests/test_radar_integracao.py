@@ -22,6 +22,7 @@ from pathlib import Path
 import pytest
 
 import agente_candidaturas as ac
+import funil_store
 import radar_candidaturas as rc
 import vagas_agent as va
 
@@ -138,10 +139,13 @@ def test_track_application_por_app_id_atualiza_o_item_certo():
 
 def test_track_application_status_invalido_nao_grava():
     va.track_application("Vaga Base", link="https://a.example.com/jobs/9")
-    antes = va._CAND_FILE.read_bytes()
+    db_p = funil_store.caminho_db(va._CAND_FILE)
+    antes = db_p.read_bytes()
+    antes_apps = va.load_applications()
     with pytest.raises(ValueError):
         va.track_application("Vaga Base", status="status_inexistente", link="https://a.example.com/jobs/9")
-    assert va._CAND_FILE.read_bytes() == antes
+    assert db_p.read_bytes() == antes
+    assert va.load_applications() == antes_apps
 
 
 def test_oito_status_do_funil_com_teste_e_proposta():
@@ -346,8 +350,11 @@ def test_cli_radar_idempotente_importa_json_ponte_sem_duplicar_nem_apagar_fonte(
     assert claro["status"] == "nao_candidatado", "seed Claro não pode assumir inscrição já feita"
     assert claro["prazo"] == "2027-01-14"
 
-    bruto = json.loads(va._CAND_FILE.read_text(encoding="utf-8"))
-    assert bruto["meta_topo_teste"] == "preservar", "chaves extras de topo devem ser preservadas"
+    assert not va._CAND_FILE.exists(), "JSON legado é migrado 1x e movido para backup (sem dados divididos)"
+    assert any((tmp_path / "dados" / "backups").glob("candidaturas_*.json")), "backup do JSON legado existe"
+    assert funil_store.ler_meta_topo(va._CAND_FILE).get("meta_topo_teste") == "preservar", (
+        "chaves extras de topo devem ser preservadas no SQLite"
+    )
     assert fonte_muse.read_bytes() == bytes_fonte_antes, "fonte JSON da ponte nunca deve ser apagada nem reescrita"
 
     nota_txt = (tmp_path / "Radar - Candidaturas.md").read_text(encoding="utf-8")
@@ -483,7 +490,8 @@ def test_backfill_metricas_semanais_preserva_dados_e_e_idempotente(tmp_path):
         fontes_json=[], usar_imap=False, enviar_alertas=False, hoje="2026-12-31",
     )
     assert r1["ok"] is True
-    salvo = json.loads(apps_p.read_text(encoding="utf-8"))["candidaturas"]
+    assert not apps_p.exists(), "JSON legado migrado 1x para o SQLite (sem dados divididos)"
+    salvo = rc.carregar_apps(apps_p)
     item = next(a for a in salvo if a["id"] == "app-legado001")
     # chaves de métricas semanais presentes
     for k in ("data_candidatura", "origem", "score", "distancia", "etapa", "prazo"):
@@ -499,16 +507,18 @@ def test_backfill_metricas_semanais_preserva_dados_e_e_idempotente(tmp_path):
     assert item["link"] == "https://alfa.example.com/vagas/77"
     assert item["historico"] == legado["historico"]
 
-    # segundo ciclo: nada muda e o JSON não é regravado
-    bruto1 = apps_p.read_bytes()
-    mtime1 = apps_p.stat().st_mtime_ns
+    # segundo ciclo: nada muda e o banco SQLite não é regravado
+    db_p = funil_store.caminho_db(apps_p)
+    bruto1 = db_p.read_bytes()
+    mtime1 = db_p.stat().st_mtime_ns
     r2 = rc.executar_ciclo(
         apps_path=apps_p, estado_path=estado_p, nota_path=nota_p,
         fontes_json=[], usar_imap=False, enviar_alertas=False, hoje="2026-12-31",
     )
     assert r2["adicionados"] == 0 and r2["atualizados"] == 0
-    assert apps_p.read_bytes() == bruto1
-    assert apps_p.stat().st_mtime_ns == mtime1
+    assert db_p.read_bytes() == bruto1
+    assert db_p.stat().st_mtime_ns == mtime1
+    assert not apps_p.exists()
 
     # backfill direto não sobrescreve valores existentes não vazios
     custom = rc._preencher_metricas_ausentes([{

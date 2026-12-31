@@ -234,8 +234,9 @@ def test_manual_pode_regredir_e_grava_atomicamente(tmp_path):
     # gravado
     recarregado = rc.carregar_apps(apps_path)
     assert recarregado[0]["status"] == "em_analise"
-    # arquivo tmp não sobrou
+    # arquivo tmp/journal não sobrou
     assert not apps_path.with_suffix(".json.tmp").exists()
+    assert not rc.funil_db_path(apps_path).with_name(rc.funil_db_path(apps_path).name + "-journal").exists()
 
 
 # -------------------- 3. preservação --------------------
@@ -628,10 +629,12 @@ def test_executar_ciclo_idempotente_e_envio_externo(tmp_path):
     assert len(acmes) == 1
     # artefatos
     assert nota_path.exists()
-    assert apps_path.exists()
+    db_path = rc.funil_db_path(apps_path)
+    assert db_path.exists()
+    assert not apps_path.exists(), "funil persistido apenas no SQLite (sem JSON paralelo)"
     assert estado_path.exists()
 
-    mtime1 = apps_path.stat().st_mtime_ns
+    mtime1 = db_path.stat().st_mtime_ns
     mtime_nota1 = nota_path.stat().st_mtime_ns
 
     r2 = rc.executar_ciclo(
@@ -646,7 +649,7 @@ def test_executar_ciclo_idempotente_e_envio_externo(tmp_path):
     assert r2["adicionados"] == 0
     assert r2["atualizados"] == 0
     assert r2["nota_atualizada"] is False
-    assert apps_path.stat().st_mtime_ns == mtime1
+    assert db_path.stat().st_mtime_ns == mtime1
     assert nota_path.stat().st_mtime_ns == mtime_nota1
     apps2 = rc.carregar_apps(apps_path)
     assert len(apps2) == len(apps1)
@@ -915,7 +918,7 @@ def test_ciclo_sem_fontes_sem_imap_nao_toca_fora(tmp_path):
     nota_path = _nota_path(tmp_path)
     r = rc.executar_ciclo(apps_path=apps_path, estado_path=estado_path, nota_path=nota_path, fontes_json=[], usar_imap=False, enviar_alertas=False, hoje="2026-12-31")
     assert r["ok"] is True
-    assert apps_path.exists()
+    assert rc.funil_db_path(apps_path).exists()
     assert nota_path.exists()
     assert estado_path.exists()
 

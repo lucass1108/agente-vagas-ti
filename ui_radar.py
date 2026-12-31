@@ -415,14 +415,15 @@ def renderizar_radar() -> None:
         "dinâmicas e entrevistas jan–fev/2027; admissional fev/2027; início mar/2027. "
         "Híbrido (3 dias presenciais + 2 remotos em São Paulo). Bolsa R$ 2.200 + 13ª bolsa + VR R$ 1.452."
     )
+    claro_app = _encontrar_claro(apps, rc)
+    pre_req_item = _limpar_texto(claro_app.get("pre_requisito")) if isinstance(claro_app, dict) else ""
     st.warning(
-        "Pré-requisito importante: o programa exige previsão de formatura entre **jul/2028 e dez/2028**. "
-        "Lucas está no 2º semestre de ADS e precisa confirmar se a previsão dele se encaixa antes de contar com essa vaga."
+        "Pré-requisito do edital: previsão de formatura entre **jul/2028 e dez/2028**. "
+        + (pre_req_item or "Confira sua previsão de formatura antes de contar com essa vaga.")
     )
     st.markdown(
         f"[Inscrever-se / acessar página do programa na Eureca]({_CLARO_EURECA_LINK})"
     )
-    claro_app = _encontrar_claro(apps, rc)
     claro_resumo = resumo.get("claro") if isinstance(resumo.get("claro"), dict) else None
     if isinstance(claro_app, dict):
         st.markdown(

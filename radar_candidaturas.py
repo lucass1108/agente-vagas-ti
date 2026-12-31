@@ -6,7 +6,10 @@ Etapa 1 do Plano Copiloto de Carreira (Lucas, 31/12/2026):
 
 Arquitetura e segurança:
 - **stdlib apenas** (`db` é stdlib puro). NÃO importa `vagas_agent`, `streamlit`, `requests` no topo.
-- Fonte única de candidaturas: `candidaturas.json` (`{"candidaturas": [...]}`), gravação atômica `.tmp`+`os.replace`.
+- Fonte única de candidaturas: banco **SQLite privado** `dados/funil_candidaturas.db` acessado
+  **exclusivamente** pelo adaptador `funil_store.py` (tabelas `candidaturas` + `candidatura_eventos` +
+  `funil_meta`). `candidaturas.json` é importado uma única vez (com backup e movido para `dados/backups/`);
+  nunca há dual-write JSON+SQLite. `exportar_json` em `funil_store` gera cópia explícita quando pedido.
 - Campos novos são opcionais e retrocompatíveis com o registro existente:
   `id` (str estável determinística), `etapa` (chave de `ETAPAS_FUNIL` ou texto curto), `prazo` (`YYYY-MM-DD` ou `""`),
   `data_entrevista` (`YYYY-MM-DD` ou `YYYY-MM-DDTHH:MM` ou `""`), `ultimo_retorno` (str curto), `historico`
@@ -49,6 +52,7 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 
 import db
+import funil_store
 
 BASE = Path(__file__).resolve().parent
 
@@ -136,9 +140,9 @@ CLARO_2027 = {
     "local": "São Paulo - SP",
     "modalidade": "Híbrido (3x presencial em São Paulo + 2x remoto)",
     "bolsa": "R$ 2.200 + 13ª bolsa + VR R$ 1.452",
-    "pre_requisito": "Conclusão prevista entre jul/2028 e dez/2028 (Lucas precisa confirmar sua previsão de formatura no 2º sem de ADS)",
+    "pre_requisito": "Conclusão prevista do curso entre jul/2028 e dez/2028 (exigência do edital)",
     "inscricao_confirmada": False,
-    "proximo_passo": "Confirmar se a inscrição já foi feita e concluir inscrição + testes online até 14/01/2027",
+    "proximo_passo": "Concluir inscrição e etapas online até 14/01/2027",
 }
 
 # Constantes locais (espelhando vagas_agent.APPLICATION_STATUSES + teste/proposta)
@@ -382,45 +386,22 @@ def salvar_estado(estado: dict, estado_path=None) -> None:
     _json_atomico(path, dados)
 
 
+def funil_db_path(apps_path=None) -> Path:
+    """Caminho do banco SQLite privado do funil correspondente a `apps_path` (via adaptador único)."""
+    return funil_store.caminho_db(apps_path=caminho_candidaturas(apps_path))
+
+
 def carregar_apps(apps_path=None) -> list[dict]:
-    """Lê `candidaturas.json` devolvendo lista de dicts ( [] se ausente/inválido)."""
-    path = caminho_candidaturas(apps_path)
-    try:
-        if not path.exists():
-            return []
-        dados = json.loads(path.read_text(encoding="utf-8"))
-        if isinstance(dados, list):
-            itens = dados
-        elif isinstance(dados, dict):
-            itens = dados.get("candidaturas")
-        else:
-            return []
-        if not isinstance(itens, list):
-            return []
-        return [dict(x) for x in itens if isinstance(x, dict)]
-    except Exception:
-        return []
-
-
-def _carregar_apps_arquivo_bruto(apps_path=None) -> dict:
-    path = caminho_candidaturas(apps_path)
-    if not path.exists():
-        return {}
-    try:
-        dados = json.loads(path.read_text(encoding="utf-8"))
-        return dados if isinstance(dados, dict) else {}
-    except Exception:
-        return {}
+    """Lê o funil do SQLite privado via `funil_store` (migra `candidaturas.json` legado uma única vez)."""
+    return funil_store.listar(apps_path=caminho_candidaturas(apps_path))
 
 
 def salvar_apps(apps: list[dict], apps_path=None) -> None:
-    """Grava `{"candidaturas": apps}` atomicamente em `apps_path` (preserva outros campos de topo se houver)."""
-    path = caminho_candidaturas(apps_path)
-    bruto = _carregar_apps_arquivo_bruto(path)
-    if not isinstance(bruto, dict):
-        bruto = {}
-    bruto["candidaturas"] = [dict(x) for x in (apps or []) if isinstance(x, dict)]
-    _json_atomico(path, bruto)
+    """Grava o funil exclusivamente no SQLite via `funil_store` (sem dual-write em JSON)."""
+    funil_store.salvar_todos(
+        [dict(x) for x in (apps or []) if isinstance(x, dict)],
+        apps_path=caminho_candidaturas(apps_path),
+    )
 
 
 # ---------------------------------------------------------------- normalização
@@ -2133,6 +2114,14 @@ def gerar_alertas(apps: list[dict], hoje=None) -> list[dict]:
         if status in STATUS_TERMINAIS:
             continue
         if not prazo or not _iso_valida(prazo):
+            # Etapa de teste liberada sem prazo informado: alerta único por candidatura (chave estável,
+            # então `filtrar_alertas_novos` só notifica externamente 1x até mudar de etapa/status).
+            if status == "teste":
+                prox = _celula(str(app.get("proximo_passo") or "").strip(), 90)
+                msg = f"📝 Teste liberado — {empresa} ({vaga})"
+                if prox:
+                    msg += f" · {prox}"
+                alertas.append(_alerta_obj(app, "teste", "alto", "liberado", None, msg, "teste-liberado", hoje=hoje_d))
             continue
         try:
             dp = date.fromisoformat(prazo[:10])
@@ -2303,7 +2292,8 @@ def renderizar_markdown_radar(
     linhas.append("- **Início:** mar/2027")
     linhas.append("- **Modelo:** híbrido (3 dias presenciais + 2 dias remotos) em São Paulo")
     linhas.append("- **Bolsa:** R$ 2.200 + 13ª bolsa + VR R$ 1.452")
-    linhas.append("- **Pré-requisito (confirmar):** conclusão prevista entre **jul/2028 e dez/2028** (Lucas precisa confirmar sua previsão de formatura no 2º sem de ADS)")
+    pre_req_txt = str(claro.get("pre_requisito") or "").strip() if isinstance(claro, dict) else ""
+    linhas.append(f"- **Pré-requisito:** {_celula(pre_req_txt, 200) if pre_req_txt else 'Conclusão prevista entre **jul/2028 e dez/2028** (exigência do edital)'}")
     if isinstance(claro, dict):
         stc = normalizar_status(str(claro.get("status") or ""))
         linhas.append(f"- **Status no radar:** {_status_icon_label(stc)}")
@@ -2318,7 +2308,7 @@ def renderizar_markdown_radar(
     linhas.append("")
     linhas.append("- O radar lê retornos de candidatura a partir de arquivos JSON da Muse na ponte privada e/ou do IMAP em modo somente leitura (quando a senha de app do e-mail estiver configurada no ambiente local/Actions).")
     linhas.append("- Também aceita importação manual por JSON local (`dados/radar_import.json`) e edição manual pela página Candidaturas do Streamlit ou pela CLI.")
-    linhas.append("- O arquivo `candidaturas.json` é a fonte única de verdade; o radar faz merge idempotente e não duplica candidaturas.")
+    linhas.append("- A fonte única de verdade do funil é o banco privado SQLite `dados/funil_candidaturas.db` (tabelas `candidaturas` e `candidatura_eventos`, acessadas via `funil_store.py`); o radar faz merge idempotente e não duplica candidaturas nem mantém cópia JSON paralela.")
     linhas.append("- Envio externo de alertas só acontece quando explicitamente habilitado e com canal configurado; sem configuração, o ciclo apenas registra e mostra os alertas.")
     linhas.append("")
 
@@ -2560,11 +2550,10 @@ def executar_ciclo(
         # garante ids estáveis após merges e chaves de métricas semanais em itens legados
         apps = _preencher_metricas_ausentes(_normalizar_ids_estaveis(apps))
 
-        # 5. salva apps somente se mudou
+        # 5. salva apps somente se mudou (ou se o banco SQLite ainda não existe)
         snapshot_final = json.dumps(apps, ensure_ascii=False, sort_keys=True)
         apps_mudaram = snapshot_final != snapshot_inicial
-        apps_file = caminho_candidaturas(apps_path)
-        if apps_mudaram or not apps_file.exists():
+        if apps_mudaram or not funil_db_path(apps_path).is_file():
             salvar_apps(apps, apps_path)
 
         # 6. alertas

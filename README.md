@@ -17,7 +17,7 @@ Agente automatizado que busca vagas de **Jovem Aprendiz** e **Estágio em TI** c
 
 **Solução:** Um agente em Python que coleta vagas de múltiplas fontes (Gupy, Adzuna, Bing), valida e ranqueia cada uma por compatibilidade com o currículo e localização (stack, nível, distância de Taboão da Serra, recência), gera relatório em Markdown (Obsidian) e e-mail HTML, e mantém um funil único de candidaturas com alertas de prazo/teste/entrevista.
 
-**Resultado:** Vagas aprovadas com **score ≥ 35** (Estágio/Jovem Aprendiz em SP priorizados), e-mail com **até 12 vagas novas desde o último envio confirmado + até 6 recorrentes ainda abertas** e seção do Radar de candidaturas — automatizado via GitHub Actions (**seg–sex, 8h BRT**, cron `0 11 * * 1-5`).
+**Resultado:** Vagas aprovadas com **score ≥ 35** (Estágio/Jovem Aprendiz em SP priorizados), e-mail com **até 12 vagas novas desde o último envio confirmado + até 6 recorrentes ainda abertas** — automatizado via GitHub Actions (**seg–sex, 8h BRT**, cron `0 11 * * 1-5`). Nas execuções **locais** o e-mail também inclui o resumo do Radar de candidaturas; no **GitHub Actions** o bloco do funil pessoal é omitido (o runner público não tem acesso ao banco privado do funil).
 
 ---
 
@@ -25,7 +25,7 @@ Agente automatizado que busca vagas de **Jovem Aprendiz** e **Estágio em TI** c
 
 - 🔍 **Múltiplas fontes:** Gupy API, Adzuna API, Bing (scraping com decodificação de redirect)
 - 📊 **Score 0–100** por compatibilidade (nível, área TI, stack, distância de Taboão da Serra, modalidade, recência)
-- 📧 **E-mail HTML seg–sex** (até 12 novas + até 6 recorrentes ainda abertas, scores, links diretos, stats e bloco do Radar)
+- 📧 **E-mail HTML seg–sex** (até 12 novas + até 6 recorrentes ainda abertas, scores, links diretos, stats; resumo do Radar embutido apenas em execuções locais — nunca no e-mail do GitHub Actions)
 - 📡 **Radar de Candidaturas** (`radar_candidaturas.py`): funil com 8 status, etapa/prazo/entrevista/retorno/histórico, importação JSON idempotente, leitura IMAP opcional **somente leitura** (`readonly=True` + `BODY.PEEK`, cache de UIDs), alertas por faixa de urgência sem duplicidade e nota `Radar - Candidaturas.md`
 - 📱 **Bot Telegram** com comandos: `/buscar`, `/candidaturas`, `/stats`, `/entrevista`, `/curriculo`, `/status`, `/followup`, `/salario`
 - 🌐 **Site Streamlit** (modo público: busca com currículo próprio, upload/análise, chat "bbzinho"; modo admin: Candidaturas com o Radar completo, Extrator de Vagas, prep de entrevista, currículo personalizado, analytics, Agente IA com Gemini)
@@ -44,22 +44,26 @@ flowchart LR
     B --> C[Fontes: Gupy / Adzuna / Bing]
     C --> D[Validação<br/>título, URL, score, TI, prazo]
     D --> E[Score 0-100<br/>nível, área, stack, localizacao_taboao, recência]
-    E --> F[E-mail HTML + bloco do Radar]
+    E --> F[E-mail HTML<br/>só vagas no Actions; +Radar local]
     E --> G[Telegram]
-    E --> H[Nota Obsidian + Dashboard]
-    E --> I[ultimas_vagas.json]
+    E --> H[Nota Obsidian local + Dashboard]
+    E --> I[ultimas_vagas.json<br/>versionado no repo público]
     I --> J[Streamlit App]
-    R[radar_candidaturas.py<br/>funil, JSON import, IMAP read-only, alertas] --> F
-    R --> K[Radar - Candidaturas.md]
+    R[radar_candidaturas.py<br/>funil, JSON import, IMAP read-only, alertas] --> S[funil_store.py<br/>adaptador único SQLite]
+    S --> DB[(dados/funil_candidaturas.db<br/>privado, gitignored)]
+    R -.->|apenas execução local| F
+    R --> K[Radar - Candidaturas.md<br/>nota local privada]
     R --> L[ui_radar.py<br/>página admin Candidaturas]
+    L --> S
     L --> J
 ```
 
 ### Separação entre código público e dados privados
 
-- **Público (este repositório):** código-fonte, testes automatizados, documentação de arquitetura e exemplos com **dados fictícios** (ex.: `ACME`, `Empresa Exemplo`).
-- **Privado (nunca commitado aqui — protegido por `.gitignore`):** `candidaturas.json` (funil real), `vagas.db`, `.env`, `historico_vagas.json`, `ultimas_vagas.json`, `dados/`, notas pessoais do Obsidian (`AGENTE_STATUS.md`, `Radar - Candidaturas.md`, `MUSE_PARA_AGENTE_LOCAL.md` etc.), logs e arquivos da ponte privada de sincronização.
-- O radar grava o funil em `candidaturas.json` local (arquivo único e atômico, com `historico` por item) e escreve a nota `Radar - Candidaturas.md` no vault local — que pode ser replicada apenas para uma ponte privada.
+- **Público (este repositório):** código-fonte, testes automatizados, documentação de arquitetura e exemplos com **dados fictícios** (ex.: `ACME`, `Empresa Exemplo`). Também é **público e versionado** o arquivo **`ultimas_vagas.json`**: o workflow `.github/workflows/vagas.yml` o atualiza e commita a cada execução (seg–sex) para alimentar o dashboard Streamlit. Ele contém **somente anúncios públicos de vagas coletadas** (título, empresa, link, cidade, score, modalidade etc.) — **nunca** candidaturas, status pessoal ou dados do funil.
+- **Privado (nunca commitado aqui — protegido por `.gitignore`):** banco do funil `dados/funil_candidaturas.db` (SQLite real de candidaturas), `candidaturas.json` (JSON legado — importado uma única vez para o SQLite e movido para backup, ou gerado só por exportação manual explícita), `vagas.db` (dedup de vagas coletadas localmente), `.env`, `historico_vagas.json`, `dados/` (inclui `dados/backups/` e `dados/radar_estado.json`), notas pessoais do Obsidian (`AGENTE_STATUS.md`, `Radar - Candidaturas.md`, `MUSE_PARA_AGENTE_LOCAL.md` etc.), logs e arquivos da ponte privada de sincronização.
+- **Funil sem dados divididos:** o funil local é gravado e lido **exclusivamente no SQLite privado** `dados/funil_candidaturas.db` através do adaptador único `funil_store.py`. Não há dual-write em `candidaturas.json`. A nota `Radar - Candidaturas.md` é gerada localmente e pode ser replicada apenas para uma ponte privada.
+- **O e-mail do GitHub Actions não enxerga o funil real:** o checkout do Actions contém apenas arquivos versionados do repo público, e o cache `vagas.yml` guarda somente `vagas.db` (tabela `vagas` de anúncios coletados, em `db.py`), que não tem relação com o banco do funil. Além disso, quando `GITHUB_ACTIONS` está ativo (`EM_ACTIONS=True`), `vagas_agent.executar` **nem chama** o ciclo do radar nem embute bloco de funil no e-mail — envia apenas vagas públicas coletadas. O funil pessoal roda no PC local (tarefa agendada local) e na UI admin local/configurada.
 
 ---
 
@@ -105,7 +109,7 @@ A ordenação coloca **Estágio → Jovem Aprendiz → Júnior/Trainee** e, dent
 - **Sem chave ou em caso de erro/timeout:** faz *fallback* automático para análise por regras (`fonte = "regras"`), rotulada de forma transparente (nunca finge ser Gemini). Sem chave, **nada** é enviado à rede externa.
 - CLI: `python vagas_agent.py --email --ia` ou `--dry-run --ia`.
 - No Streamlit (`Buscar Vagas`), os resultados já vêm filtrados para **SP + TI + perfil**, e há a seção **"Seleção para o seu perfil (Estágio/JA em SP)"** e o botão **"Analisar top vagas com IA (Gemini)"**.
-- O GitHub Actions (`.github/workflows/vagas.yml`, cron `'0 11 * * 1-5'` = **seg–sex às 8h BRT**) roda com `EMAIL_PASSWORD`, `ADZUNA_*` e (se cadastrado) `GEMINI_API_KEY` vindos dos Secrets, envia o e-mail e atualiza `ultimas_vagas.json` para o Streamlit.
+- O GitHub Actions (`.github/workflows/vagas.yml`, cron `'0 11 * * 1-5'` = **seg–sex às 8h BRT**) roda com `EMAIL_PASSWORD`, `ADZUNA_*` e (se cadastrado) `GEMINI_API_KEY` vindos dos Secrets, envia o e-mail **somente com vagas coletadas (sem funil pessoal)** e atualiza o `ultimas_vagas.json` versionado para o Streamlit.
 
 ---
 
@@ -127,14 +131,27 @@ Ou seja: **duas vagas com o mesmo título e links diferentes são duas candidatu
 - `status` (8 valores: `nao_candidatado`, `candidatado`, `em_analise`, `teste`, `entrevista`, `proposta`, `rejeitado`, `aprovado`) e `etapa` (`inscricao`, `triagem`, `teste`, `entrevista`, `dinamica`, `proposta`, `admissional`, `contratado`, `reprovado`, `desistencia`)
 - `prazo`, `data_entrevista`, `ultimo_retorno`, `proximo_passo`
 - `score`, `local`, `distancia` (`perto` / `media` / `longe` / `remoto` / `indefinida`)
-- `notas` e `historico` (até 20 eventos com data, tipo e resumo — atualizações de e-mail/JSON nunca regridem status mais avançado ou terminal por acidente)
+- `notas` e `historico` (até 20 eventos mais recentes com data, tipo e resumo — atualizações de e-mail/JSON nunca regridem status mais avançado ou terminal por acidente). O histórico **completo** fica gravado sem limite na tabela `candidatura_eventos`.
+
+### Persistência única em SQLite (`funil_store.py`)
+
+- **Adaptador único:** `vagas_agent` (`load_applications`, `save_applications`, `track_application`), `radar_candidaturas` (`carregar_apps`, `salvar_apps`, `executar_ciclo`, `atualizar_candidatura_manual`), Extrator e UI admin passam todos pelo módulo `funil_store.py`. Nenhum consumidor grava ou lê `candidaturas.json` diretamente.
+- **Banco privado separado:** `dados/funil_candidaturas.db` (override por `FUNIL_DB_PATH` ou parâmetro `db_path`). Fica propositalmente **separado** do `vagas.db` de anúncios coletados (`db.py`), pois `vagas.db` é cacheado no GitHub Actions — assim dados pessoais do funil jamais entram no cache do Actions. O caminho `dados/` está no `.gitignore`.
+- **Tabelas:**
+  - `candidaturas`: colunas indexadas para consulta (`id` PK, `chave`, `ordem`, `empresa`, `vaga`, `link`, `status`, `etapa`, `prazo`, `data_entrevista`, `data_candidatura`, `data_atualizacao`, `score`, `local`, `distancia`) + `payload_json` com todos os demais campos (inclusive extras como `modalidade`, `bolsa`, `inscricao_confirmada`, sem perda).
+  - `candidatura_eventos`: log **append-only** de eventos (`candidatura_id` FK `ON DELETE CASCADE`, `data`, `tipo`, `texto`, `evento_json`), sincronizado por sobreposição ordenada — idempotente ao regravar e sem fundir eventos repetidos gerados no mesmo segundo.
+  - `funil_meta`: controle interno (marcação de migração única do JSON e chaves extras de topo do JSON legado).
+- **Importação única do `candidaturas.json` legado:** na primeira abertura (ou via `--migrar`), se o JSON existir e ainda não constar como migrado no banco, o adaptador copia backup para `dados/backups/`, importa itens + histórico + meta de topo em uma transação (sem sobrescrever linhas que já existam no SQLite) e move o JSON original para `dados/backups/candidaturas_legado_*.json`. Nunca apaga fontes externas (`radar_candidaturas_muse.json` ou `dados/radar_import.json` continuam intactas e são mescladas idempotentemente por `mesclar_candidatura`).
+- **Zero escrita ociosa:** `salvar_todos` compara com o conteúdo atual do banco e só executa `INSERT`/`UPDATE`/`DELETE` do que mudou; ciclo idêntico não altera o `mtime` do `.db`.
+- **Exportação manual explícita:** `python funil_store.py --exportar-json caminho/saida.json` (atômica, `.tmp` + `os.replace`).
 
 ### Módulos
 
 | Módulo | Responsabilidade |
 |---|---|
 | `localizacao_taboao.py` | Regras puras de distância de Taboão e custo de presencial diário (stdlib, sem I/O) |
-| `radar_candidaturas.py` | Núcleo do funil e do radar: merge idempotente, seed do Programa de Estágio Claro 2027 (sem assumir inscrição feita), importação JSON, IMAP read-only opcional, parser de retornos (prioriza rejeição > proposta > entrevista > teste > em análise > confirmação; ignora newsletters), alertas por faixa sem reenvio repetido, HTML/Markdown/CSV/JSON e CLI própria |
+| `funil_store.py` | Adaptador único de persistência do funil em SQLite privado (`candidaturas`, `candidatura_eventos`, `funil_meta`), importação única do JSON legado com backup, exportação manual e CLI |
+| `radar_candidaturas.py` | Núcleo do funil e do radar: merge idempotente, seed inicial opcional do Programa de Estágio Claro 2027 (só quando ausente, sem assumir inscrição feita e sem sobrescrever status real já registrado), importação JSON, IMAP read-only opcional, parser de retornos (prioriza rejeição > proposta > entrevista > teste > em análise > confirmação; ignora newsletters), alertas por faixa (inclui teste liberado sem prazo, com chave estável deduplicada), HTML/Markdown/CSV/JSON e CLI própria |
 | `ui_radar.py` | Interface Streamlit da página admin **Candidaturas** (funil, filtros, edição manual, adicionar candidatura, marcar Claro 2027 inscrito, atualizar radar sem envio, downloads JSON/CSV) — importada de forma lazy em `streamlit_app.py` |
 
 ### Fontes de entrada do radar (sem apagar a origem)
@@ -174,8 +191,8 @@ Ou seja: **duas vagas com o mesmo título e links diferentes são duas candidatu
 
 ### Alertas e e-mails (sem duplicidade)
 
-- **Alertas por faixa:** prazo hoje / 1 dia / 3 dias / 7 dias, entrevista agendada, candidatura ainda não efetivada e prazo vencido recente. Cada faixa gera uma chave própria: uma vez emitida para aquela faixa, não é reenviada em loops de 30 min — só volta a alertar se mudar de faixa.
-- **No e-mail de vagas (seg–sex):** o resumo e os alertas do radar são embutidos como uma seção do HTML já enviado por `vagas_agent.py` — **zero e-mail extra**.
+- **Alertas por faixa:** prazo hoje / 1 dia / 3 dias / 7 dias, teste liberado sem prazo informado (`faixa="liberado"`), entrevista agendada, candidatura ainda não efetivada e prazo vencido recente. Cada faixa gera uma chave própria: uma vez emitida para aquela faixa, não é reenviada em loops de 30 min — só volta a alertar se mudar de faixa.
+- **No e-mail local de vagas (seg–sex):** em execução local (`EM_ACTIONS=False`), o resumo e os alertas do radar são embutidos como uma seção do HTML já enviado por `vagas_agent.py` — **zero e-mail extra**. **No GitHub Actions** essa seção é omitida para o funil real nunca sair do ambiente privado.
 - **Alertas avulsos (`--enviar-alertas`):** desativados por padrão. Quando explicitamente pedidos, usam SMTP confirmado (reuso de `envia_email`, que lança exceção em falha) e só marcam `alertas_emitidos` **depois** do envio confirmado. Telegram é opcional e best-effort, apenas se token/chat já estiverem configurados.
 
 ### CLI do radar e do funil
@@ -201,6 +218,11 @@ python vagas_agent.py --atualizar-candidatura app-0123456789 --status teste --pr
 
 # Mini-agente de candidaturas (mesmas flags principais)
 python agente_candidaturas.py --registrar "Estágio Python" --empresa "ACME" --link "https://acme.gupy.io/jobs/9" --status candidatado --prazo 2027-01-15
+
+# Status do banco SQLite privado do funil / migração explícita do JSON legado / exportação manual
+python funil_store.py --status
+python funil_store.py --migrar
+python funil_store.py --exportar-json caminho/saida.json
 ```
 
 ---
@@ -212,7 +234,7 @@ python agente_candidaturas.py --registrar "Estágio Python" --empresa "ACME" --l
 - **BeautifulSoup4** — parsing HTML
 - **Streamlit** — app web (Streamlit Cloud)
 - **smtplib / imaplib** — envio de e-mail (Gmail SMTP SSL) e leitura IMAP opcional somente leitura
-- **sqlite3** — histórico e deduplicação persistente de vagas enviadas (`db.py`)
+- **sqlite3** — histórico e deduplicação de vagas coletadas (`db.py` → `vagas.db`) e funil de candidaturas (`funil_store.py` → `dados/funil_candidaturas.db`, privado e separado)
 - **Telegram Bot API** — notificações push
 - **GitHub Actions** — automação (cron seg–sex 8h BRT)
 - **Obsidian** — notas Markdown + Base (dashboard)
@@ -260,7 +282,8 @@ python -m pytest -q
 | `ADZUNA_APP_KEY` | Key do Adzuna |
 | `TELEGRAM_BOT_TOKEN` | Token do bot Telegram |
 | `TELEGRAM_CHAT_ID` | ID do chat Telegram |
-| `VAULT_PATH` | Caminho do vault Obsidian (auto-detectado; respeitado para localizar `candidaturas.json`) |
+| `VAULT_PATH` | Caminho do vault local (padrão: pasta do projeto; define onde ficam `dados/funil_candidaturas.db`, `dados/radar_estado.json` e a nota `Radar - Candidaturas.md`) |
+| `FUNIL_DB_PATH` | Override opcional do caminho do banco SQLite do funil (uso em testes/ops; banco privado, nunca commitado) |
 | `RADAR_PONTE_DIR` | Pasta da ponte privada onde pode existir `radar_candidaturas_muse.json` (uso local apenas) |
 | `ADMIN_KEY` | Chave de acesso admin (Streamlit) |
 | `GEMINI_API_KEY` | Chave do Gemini (Streamlit / `--ia`) |
@@ -274,6 +297,7 @@ agente-vagas-ti/
 ├── vagas_agent.py          # Orquestrador principal (v6.3) + track_application (por ID/URL)
 ├── localizacao_taboao.py   # Scoring de proximidade de Taboão da Serra (puro)
 ├── radar_candidaturas.py   # Núcleo do funil/radar: merge, JSON, IMAP read-only, alertas, HTML/MD/CSV
+├── funil_store.py          # Adaptador único SQLite privado do funil (candidaturas + eventos, importação 1x do JSON)
 ├── ui_radar.py             # UI Streamlit do Radar (página admin Candidaturas)
 ├── extrator_vagas.py       # Extração local de vaga colada em texto (regras)
 ├── extrator_store.py       # Persistência do Extrator com dedup e Gate de confirmação
@@ -302,7 +326,7 @@ agente-vagas-ti/
 └── .env.example            # Variáveis de ambiente (template)
 ```
 
-> Arquivos locais privados (`candidaturas.json`, `vagas.db`, `.env`, `historico_vagas.json`, `dados/`, notas do vault e logs) **não fazem parte do repositório** e estão no `.gitignore`.
+> Arquivos locais privados (`dados/` — incluindo `dados/funil_candidaturas.db` e `dados/backups/` —, `candidaturas.json` legado/exportado, `vagas.db`, `.env`, `historico_vagas.json`, notas do vault e logs) **não fazem parte do repositório** e estão no `.gitignore`. Já `ultimas_vagas.json` **é versionado propositalmente** no repo público (vagas abertas para o Streamlit, sem funil pessoal).
 
 ---
 
@@ -315,7 +339,7 @@ agente-vagas-ti/
 - [x] Histórico em SQLite (deduplicação persistente entre dias e canais — `db.py`)
 - [x] Modularizar lógica de localização e de candidaturas/radar (`localizacao_taboao.py`, `radar_candidaturas.py`, `ui_radar.py`)
 - [x] Radar de candidaturas com funil, prazos, retornos, alertas por faixa e IMAP read-only opcional
-- [ ] Migrar armazenamento do funil de JSON único para SQLite com tabela de histórico de etapas (fonte única, sem dados divididos)
+- [x] Migrar armazenamento do funil de JSON único para SQLite privado com tabela de histórico de etapas (`funil_store.py`: `candidaturas` + `candidatura_eventos`, adaptador único, fonte única sem dados divididos e e-mail do Actions isolado do funil real)
 - [ ] Aprendizado contínuo do scoring com base em cliques e retornos confirmados (melhoria #3 — etapa seguinte)
 - [ ] Segredos só em GitHub Secrets/variáveis de ambiente + `.env.example`
 

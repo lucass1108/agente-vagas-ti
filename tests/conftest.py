@@ -22,6 +22,7 @@ def _isolar_candidaturas_e_radar(monkeypatch, tmp_path):
     # (ambos apontam para tmp_path / "candidaturas.json", nunca para o arquivo real).
     monkeypatch.setenv("VAULT_PATH", str(tmp_path))
     monkeypatch.setenv("RADAR_PONTE_DIR", str(tmp_path / "ponte_privada"))
+    monkeypatch.delenv("FUNIL_DB_PATH", raising=False)
     # Garante que nenhum teste leia IMAP real nem envie Telegram/SMTP por acidente
     monkeypatch.delenv("EMAIL_PASSWORD", raising=False)
     monkeypatch.delenv("TELEGRAM_BOT_TOKEN", raising=False)

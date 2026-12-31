@@ -23,7 +23,7 @@ from pathlib import Path
 from urllib.parse import urlsplit, urlunsplit
 
 DB_FILE = Path(__file__).parent / "vagas.db"
-CAMINHO_PONTE_PADRAO = Path(r"C:\Users\Pichau\ponte-obsidian\estado_envios_vagas.json")
+CAMINHO_PONTE_PADRAO = Path.home() / "ponte-obsidian" / "estado_envios_vagas.json"
 
 
 def _resolver_estado_envios_padrao(nome_os: str | None = None, caminho_ponte: Path | None = None) -> Path | None:

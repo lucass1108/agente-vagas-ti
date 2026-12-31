@@ -30,6 +30,7 @@
 !ui_extrator.py
 !localizacao_taboao.py
 !radar_candidaturas.py
+!funil_store.py
 !ui_radar.py
 !migrar_para_sqlite.py
 !fontes/
@@ -67,6 +68,8 @@ Radar - Candidaturas.md
 radar_candidaturas_muse.json
 preview.html
 vagas.db
+funil_candidaturas.db
+funil_candidaturas.db-*
 *.log
 status_agente.md
 backup/
