@@ -7,7 +7,12 @@ from pathlib import Path
 import pytest
 
 import radar_candidaturas as rc
-import sincronizar_obsidian as so
+
+try:
+    import sincronizar_obsidian as so
+except ImportError:
+    # Script da ponte privada: existe no PC do Lucas, nao no repo publico (CI).
+    so = None
 
 
 def _apps_path(tmp_path):
@@ -709,7 +714,12 @@ def test_markdown_seguro_e_contem_secoes():
         {"vaga": "Estágio Python", "empresa": "ACME", "status": "teste", "etapa": "teste", "prazo": "2027-01-05", "link": "https://acme.gupy.io/jobs/1", "plataforma": "Gupy"},
     ]
     md = rc.renderizar_markdown_radar(apps, hoje="2026-12-31", meta_gupy=17)
-    assert so.motivo_segredo_conteudo(md) is None
+    if so is not None:
+        assert so.motivo_segredo_conteudo(md) is None
+    # Checagem portatil (vale tambem no CI publico, sem depender do script da ponte)
+    assert "EMAIL_PASSWORD=" not in md
+    assert "TOKEN=" not in md
+    assert "Modo admin (chave:" not in md
     assert "Claro 2027" in md or "Claro" in md
     assert "14/01/2027" in md
     assert "jul/2028" in md

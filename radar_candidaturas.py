@@ -2408,6 +2408,44 @@ def _normalizar_ids_estaveis(apps: list[dict]) -> list[dict]:
     return out
 
 
+def _origem_inferida(a: dict) -> str:
+    """Infere origem apenas para preencher campo ausente (nunca sobrescreve origem existente)."""
+    link = str(a.get("link") or "").lower()
+    plat = str(a.get("plataforma") or "").strip()
+    for dom, nome in (("gupy", "gupy"), ("eureca", "eureca"), ("linkedin", "linkedin"), ("indeed", "indeed")):
+        if dom in link:
+            return nome
+    if plat and plat.lower() not in ("outro", "outros"):
+        return plat.lower()
+    return "manual"
+
+
+def _preencher_metricas_ausentes(apps: list[dict]) -> list[dict]:
+    """Garante as chaves de métricas semanais em itens legados sem sobrescrever valores reais.
+
+    Preenche apenas chaves ausentes/vazias: `etapa` (via `STATUS_PARA_ETAPA`), `prazo`,
+    `origem`, `score` (0 se ausente, preserva score existente), `distancia`,
+    `data_candidatura` ("" quando desconhecida — nunca inventa data), `data_entrevista`
+    e `ultimo_retorno`. Não toca em `status`, `notas`, `link`, `vaga`, `empresa` nem `historico`.
+    """
+    out = []
+    for app in (apps or []):
+        if not isinstance(app, dict):
+            continue
+        a = dict(app)
+        if not a.get("etapa"):
+            a["etapa"] = STATUS_PARA_ETAPA.get(str(a.get("status") or ""), "") or ""
+        for k in ("prazo", "distancia", "data_candidatura", "data_entrevista", "ultimo_retorno"):
+            if a.get(k) is None:
+                a[k] = ""
+        if a.get("score") is None:
+            a["score"] = 0
+        if not a.get("origem"):
+            a["origem"] = _origem_inferida(a)
+        out.append(a)
+    return out
+
+
 def _apps_iguais(a: list[dict], b: list[dict]) -> bool:
     return json.dumps(a, ensure_ascii=False, sort_keys=True) == json.dumps(b, ensure_ascii=False, sort_keys=True)
 
@@ -2519,8 +2557,8 @@ def executar_ciclo(
         else:
             resultado["imap"] = {"imap_usado": False, "motivo": "IMAP não solicitado"}
 
-        # garante ids estáveis após merges
-        apps = _normalizar_ids_estaveis(apps)
+        # garante ids estáveis após merges e chaves de métricas semanais em itens legados
+        apps = _preencher_metricas_ausentes(_normalizar_ids_estaveis(apps))
 
         # 5. salva apps somente se mudou
         snapshot_final = json.dumps(apps, ensure_ascii=False, sort_keys=True)

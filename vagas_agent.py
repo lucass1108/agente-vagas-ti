@@ -1078,6 +1078,13 @@ def track_application(title, status="candidatado", notes="", link="", score=0, e
                 item["id"] = rc._id_estavel(rc.chave_candidatura(item))
             else:
                 item["id"] = "app-" + hashlib.sha256((link_final or f"{titulo_limpo}|{item.get('empresa','')}").encode("utf-8")).hexdigest()[:10]
+        if rc:
+            item = rc._preencher_metricas_ausentes([item])[0]
+        else:
+            for k in ("etapa", "prazo", "distancia", "data_candidatura", "data_entrevista", "ultimo_retorno"):
+                item.setdefault(k, "")
+            item.setdefault("origem", "manual")
+            item.setdefault("score", 0)
         mudou_status = str(antes.get("status") or "") != str(item.get("status") or "")
         _hist_append_local(
             item, "track_application",
@@ -1097,8 +1104,7 @@ def track_application(title, status="candidatado", notes="", link="", score=0, e
         }
         if local:
             raw["local"] = local
-        if dist_final:
-            raw["distancia"] = dist_final
+        raw["distancia"] = dist_final or ""
         if rc:
             item = rc._normalizar_item_base(raw, hoje=hoje_iso, para_novo=True)
         else:
@@ -1106,6 +1112,8 @@ def track_application(title, status="candidatado", notes="", link="", score=0, e
             item.setdefault("etapa", "inscricao")
         item["data_candidatura"] = item.get("data_candidatura") or hoje_iso
         item["data_atualizacao"] = agora
+        if rc:
+            item = rc._preencher_metricas_ausentes([item])[0]
         if ident_id:
             item["id"] = ident_id
         elif rc:

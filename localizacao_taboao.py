@@ -1,4 +1,4 @@
-﻿"""Avaliação de proximidade de Taboão da Serra e custo de deslocamento para o score (Etapa 1).
+"""Avaliação de proximidade de Taboão da Serra e custo de deslocamento para o score (Etapa 1).
 
 Módulo 100% puro e stdlib: NÃO importa `vagas_agent` (evita import circular) e não faz I/O.
 Integração em `vagas_agent.calcula_score`:

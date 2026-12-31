@@ -458,3 +458,78 @@ def test_conftest_isola_caminhos_reais_em_tmp_path(tmp_path):
     assert Path(va._VAULT) == tmp_path
     assert rc.caminho_candidaturas(None) == tmp_path / "candidaturas.json"
     assert rc.ESTADO_FILE.parent.parent == tmp_path
+
+
+def test_backfill_metricas_semanais_preserva_dados_e_e_idempotente(tmp_path):
+    apps_p = tmp_path / "candidaturas.json"
+    estado_p = tmp_path / "dados" / "radar_estado.json"
+    nota_p = tmp_path / "Radar - Candidaturas.md"
+    legado = {
+        "id": "app-legado001",
+        "vaga": "Estagiário Suporte TI",
+        "empresa": "Alfa Ficticia",
+        "link": "https://alfa.example.com/vagas/77",
+        "score": 88,
+        "status": "candidatado",
+        "data_candidatura": "2026-11-06",
+        "notas": "Enviei CV pelo site fictício",
+        "proximo_passo": "Aguardar retorno",
+        "historico": [{"data": "2026-11-06T18:00:00", "tipo": "criacao", "texto": "registro inicial"}],
+    }
+    apps_p.write_text(json.dumps({"candidaturas": [legado]}, ensure_ascii=False), encoding="utf-8")
+
+    r1 = rc.executar_ciclo(
+        apps_path=apps_p, estado_path=estado_p, nota_path=nota_p,
+        fontes_json=[], usar_imap=False, enviar_alertas=False, hoje="2026-12-31",
+    )
+    assert r1["ok"] is True
+    salvo = json.loads(apps_p.read_text(encoding="utf-8"))["candidaturas"]
+    item = next(a for a in salvo if a["id"] == "app-legado001")
+    # chaves de métricas semanais presentes
+    for k in ("data_candidatura", "origem", "score", "distancia", "etapa", "prazo"):
+        assert k in item, f"chave de métrica ausente após ciclo: {k}"
+    assert item["etapa"] == "inscricao"
+    assert item["origem"] == "manual"
+    assert item["prazo"] == "" and item["distancia"] == ""
+    # dados originais intactos
+    assert item["score"] == 88
+    assert item["status"] == "candidatado"
+    assert item["notas"] == "Enviei CV pelo site fictício"
+    assert item["data_candidatura"] == "2026-11-06"
+    assert item["link"] == "https://alfa.example.com/vagas/77"
+    assert item["historico"] == legado["historico"]
+
+    # segundo ciclo: nada muda e o JSON não é regravado
+    bruto1 = apps_p.read_bytes()
+    mtime1 = apps_p.stat().st_mtime_ns
+    r2 = rc.executar_ciclo(
+        apps_path=apps_p, estado_path=estado_p, nota_path=nota_p,
+        fontes_json=[], usar_imap=False, enviar_alertas=False, hoje="2026-12-31",
+    )
+    assert r2["adicionados"] == 0 and r2["atualizados"] == 0
+    assert apps_p.read_bytes() == bruto1
+    assert apps_p.stat().st_mtime_ns == mtime1
+
+    # backfill direto não sobrescreve valores existentes não vazios
+    custom = rc._preencher_metricas_ausentes([{
+        "status": "candidatado", "etapa": "entrevista", "origem": "gupy", "score": 0, "prazo": "2027-01-20",
+    }])[0]
+    assert custom["etapa"] == "entrevista" and custom["origem"] == "gupy" and custom["prazo"] == "2027-01-20"
+    assert custom["score"] == 0
+
+
+def test_track_application_update_preenche_metricas_sem_sobrescrever_existentes():
+    va._CAND_FILE.write_text(json.dumps({"candidaturas": [{
+        "id": "app-legado002", "vaga": "Estágio Redes", "empresa": "Beta Ficticia",
+        "link": "https://beta.example.com/jobs/55", "status": "candidatado", "score": 91,
+        "notas": "nota original", "data_candidatura": "2026-12-01",
+    }]}, ensure_ascii=False), encoding="utf-8")
+
+    item = va.track_application(
+        "Estágio Redes", status="candidatado", app_id="app-legado002",
+    )
+    for k in ("data_candidatura", "origem", "score", "distancia", "etapa", "prazo"):
+        assert k in item
+    assert item["etapa"] == "inscricao" and item["origem"] == "manual"
+    assert item["score"] == 91 and item["notas"] == "nota original" and item["data_candidatura"] == "2026-12-01"
+    assert len(item["historico"]) == 1
