@@ -23,7 +23,7 @@
       "stack: sql, dados, excel, suporte",
       "SP capital (híbrido)"
     ],
-    "nova": true
+    "nova": false
   },
   {
     "titulo": "Estagiário de TI",
@@ -49,7 +49,7 @@
       "stack: python, sql, git, javascript",
       "Barueri (híbrido, distância média)"
     ],
-    "nova": true
+    "nova": false
   },
   {
     "titulo": "Estágio em Análise de Dados",
@@ -75,7 +75,7 @@
       "stack: python, sql, dados",
       "SP capital (híbrido)"
     ],
-    "nova": true
+    "nova": false
   },
   {
     "titulo": "Estágio em Dados e Tecnologia | São Paulo - SP",
@@ -101,7 +101,7 @@
       "stack: python, sql, javascript, html",
       "SP capital (presencial diário)"
     ],
-    "nova": true
+    "nova": false
   },
   {
     "titulo": "ESTAGIÁRIO DE DADOS (E-COMMERCE)",
@@ -127,33 +127,7 @@
       "stack: python, sql, dados, excel",
       "SP capital (presencial diário)"
     ],
-    "nova": true
-  },
-  {
-    "titulo": "Estágio Em TI",
-    "empresa": "VF NINJA SERVICOS GRAFICOS",
-    "cidade": "São Paulo, Estado de São Paulo",
-    "url": "https://www.adzuna.com.br/details/6019876080?utm_medium=api&utm_source=9a27cdbe",
-    "tipo": "",
-    "remoto": false,
-    "descricao": "Área e especialização profissional: Informática, TI, Telecomunicações - TI Senioridade: Estagiário Local de trabalho: São Paulo, SP Regime de contratação de tipo Estágio Jornada Parcial manhãs Principais atividades: Criação e implementação de melhorias nos sistemas da empresa Desenvolvimento de softwares aplicáveis com IA Análise de dados e arquiteturas de sistemas internos Requisitos: Estar cursando Análise e Desenvolvimento de Sistemas, Ciência da Computação, Sistemas de Informação, Engenhari…",
-    "data": "2026-12-24T09:57:58Z",
-    "prazo": "",
-    "fonte": "Adzuna",
-    "ti_ok": true,
-    "nivel_label": "Estágio",
-    "sp_ok": true,
-    "modalidade": "Não informado",
-    "distancia": "indefinida",
-    "score": 78,
-    "motivos": [
-      "estágio (prioridade)",
-      "área TI",
-      "stack: dados, sistemas",
-      "SP: São Paulo (modalidade não informada)",
-      "recente"
-    ],
-    "nova": true
+    "nova": false
   },
   {
     "titulo": "Estágio de Desenvolvimento de Sistemas",
@@ -179,7 +153,7 @@
       "stack: python, sql, dados, sistemas",
       "SP capital (presencial diário)"
     ],
-    "nova": true
+    "nova": false
   },
   {
     "titulo": "Estágio de T.I - Banco de Dados",
@@ -205,7 +179,7 @@
       "stack: sql, dados, windows, sistemas",
       "SP capital (presencial diário)"
     ],
-    "nova": true
+    "nova": false
   },
   {
     "titulo": "Estágio em Dados Mestres - São Paulo",
@@ -231,7 +205,7 @@
       "stack: dados, excel, sistemas",
       "SP capital (híbrido)"
     ],
-    "nova": true
+    "nova": false
   },
   {
     "titulo": "Estágio Informática Com MOTO",
@@ -256,7 +230,7 @@
       "stack: linux, windows, suporte, sistemas",
       "SP: São Paulo (modalidade não informada)"
     ],
-    "nova": true
+    "nova": false
   },
   {
     "titulo": "Estágio em TI (Help Desk)",
@@ -282,7 +256,7 @@
       "stack: suporte, sistemas",
       "remoto (São Paulo)"
     ],
-    "nova": true
+    "nova": false
   },
   {
     "titulo": "Estagiário de Ciência de Dados",
@@ -308,7 +282,7 @@
       "stack: python, dados, banco de dados",
       "SP capital (presencial diário)"
     ],
-    "nova": true
+    "nova": false
   },
   {
     "titulo": "Estágio em Desenvolvimento de Software",
@@ -487,6 +461,31 @@
       "SP: São Paulo (modalidade não informada)"
     ],
     "nova": true
+  },
+  {
+    "titulo": "Estágio Em TI",
+    "empresa": "VF NINJA SERVICOS GRAFICOS",
+    "cidade": "São Paulo, Estado de São Paulo",
+    "url": "https://www.adzuna.com.br/details/6019876080?utm_medium=api&utm_source=9a27cdbe",
+    "tipo": "",
+    "remoto": false,
+    "descricao": "Área e especialização profissional: Informática, TI, Telecomunicações - TI Senioridade: Estagiário Local de trabalho: São Paulo, SP Regime de contratação de tipo Estágio Jornada Parcial manhãs Principais atividades: Criação e implementação de melhorias nos sistemas da empresa Desenvolvimento de softwares aplicáveis com IA Análise de dados e arquiteturas de sistemas internos Requisitos: Estar cursando Análise e Desenvolvimento de Sistemas, Ciência da Computação, Sistemas de Informação, Engenhari…",
+    "data": "2026-12-24T09:57:58Z",
+    "prazo": "",
+    "fonte": "Adzuna",
+    "ti_ok": true,
+    "nivel_label": "Estágio",
+    "sp_ok": true,
+    "modalidade": "Não informado",
+    "distancia": "indefinida",
+    "score": 68,
+    "motivos": [
+      "estágio (prioridade)",
+      "área TI",
+      "stack: dados, sistemas",
+      "SP: São Paulo (modalidade não informada)"
+    ],
+    "nova": false
   },
   {
     "titulo": "ESTAGIÁRIO TECNOLOGIA DA INFORMAÇÃO - VILA MARIANA SP",
@@ -992,32 +991,6 @@
       "área TI",
       "stack: python, git, dados, linux",
       "Campinas (presencial diário longe de Taboão)"
-    ],
-    "nova": true
-  },
-  {
-    "titulo": "Estagiário de TI",
-    "empresa": "Colégio Dom Henrique",
-    "cidade": "Osasco, São Paulo",
-    "url": "https://colegiodomhenrique.gupy.io/job/eyJqb2JJZCI6MTI3NDU4MzQsInNvdXJjZSI6Imd1cHlfcG9ydGFsIn0=?jobBoardSource=gupy_portal",
-    "tipo": "vacancy_type_internship",
-    "remoto": false,
-    "workplaceType": "on-site",
-    "descricao": "\nNa Rede Ápice, entendemos que a educação é a ferramenta mais poderosa para transformar sonhos em realidade. Através de uma gestão unificada que aproveita os diferenciais pedagógicos de cada Colégio, implementamos novos projetos educacionais e tecnologias.Nosso objetivo é garantir a excelência acadêmica, o engajamento e o desempenho superior de nossos alunos. Faça parte de uma equipe que valoriza a educação, o respeito e o desenvolvimento contínuo de seus profissionais!Estamos em busca de um(a) Estagiário(a) de Tecnologia da Informação (TI) que tenha interesse em aprender, desenvolver habilidades técnicas e contribuir para o bom funcionamento dos recursos tecnológicos da organização.Procuramos uma pessoa proativa, organizada, com facilidade para solucionar problemas e disposição para atuar em diferentes demandas da área de TI.\n\n\n\nResponsabilidades e atribuiçõesAtender chamados de suporte técnico (N1) de professores, colaboradores e alunosRealizar manutenção preventiva e corretiva de computadores e notebooksApoiar nas configurações de rede e conferir o acesso à internet/Wi-Fi e aos sistemasVerificar alertas, testar impressoras e realizar a troca de tonerTestar projetores (ligação, controle remoto e lâmpada) e identificar falhasCadastrar usuários nos sistemas acadêmicos e configurar contas de e-mailCadastrar alunos e responsáveis no sistema FestpayControlar e organizar o inventário de equipamentos de tecnologiaRegistrar atividades e ocorrências no sistema de chamadosRequisitos e qualificaçõesCursando ensino técnico ou superior em TI ou áreas afins.Conhecimento em Excel.Conhecimento em manutenção de computadores (hardware e software).Conhecimento em configurações de redes (cabeada e Wi-Fi).Boa comunicação, organização e foco no atendimento ao usuário.Diferencial:Experiência com suporte técnico ou sistemas de chamados (ex.: GLPI).Informações adicionaisCafé da Manhã na Empresa;Vale Alimentação R$ 205,00 Mensal;  Ajuda de Custo R$ 200,00 Mensal; PetLove.Totalpass.",
-    "data": "2026-10-29T15:26:51.270Z",
-    "prazo": "2026-12-31",
-    "fonte": "Gupy",
-    "ti_ok": true,
-    "nivel_label": "Estágio",
-    "sp_ok": true,
-    "modalidade": "Presencial",
-    "distancia": "media",
-    "score": 56,
-    "motivos": [
-      "estágio (prioridade)",
-      "área TI",
-      "stack: excel, suporte, sistemas",
-      "Osasco (presencial diário a distância média de Taboão)"
     ],
     "nova": true
   },
